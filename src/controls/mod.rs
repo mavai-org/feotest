@@ -6,10 +6,12 @@
 
 mod config;
 mod cost;
+mod ledger;
 pub mod run;
 mod tokens;
 
 pub use config::{ExecutionConfig, PacingConfig};
 pub use cost::Cost;
+pub use ledger::{LedgerRow, ModelName, TokenLedger, Usage};
 pub use run::RunBudget;
 pub use tokens::TokenRecorder;
