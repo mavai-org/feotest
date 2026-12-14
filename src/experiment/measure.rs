@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use std::collections::BTreeMap;
 
-use crate::controls::{Cost, ExecutionConfig, PacingConfig, TokenRecorder};
-use crate::criteria::{CriterionCounts, CriterionTarget};
+use crate::controls::{Cost, ExecutionConfig, PacingConfig, TokenLedger, TokenRecorder};
+use crate::criteria::{CriterionCounts, CriterionTarget, Sample};
 use crate::experiment::engine::{ContractExecutionResult, ExecutionEngine, SampleEvaluation};
 use crate::experiment::judgement::{self, JudgementState, NormativeJudgement};
 use crate::service_contract::ServiceContract;
@@ -206,10 +206,13 @@ where
                     let elapsed = start.elapsed();
                     cost_recorder.record(cost.tokens_recorded());
                     let expected = service_contract.expected(input);
-                    Ok(SampleEvaluation {
-                        results: criteria.evaluate(&output, expected.as_ref()),
-                        elapsed,
-                    })
+                    let sample = Sample::new(input, &output)
+                        .judged_input(service_contract.judged_input(input))
+                        .expected(expected.as_ref());
+                    // A judge's tokens are its own, never the service's.
+                    let mut judge_tokens = TokenLedger::new();
+                    let results = criteria.evaluate_sample(&sample, &mut judge_tokens)?;
+                    Ok(SampleEvaluation { results, elapsed })
                 },
             )
             .unwrap_or_else(|defect| {

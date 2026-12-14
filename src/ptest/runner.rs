@@ -8,8 +8,8 @@
 //! Companion §1.4.6, §12.6). An advisory dimension is decided exactly as an
 //! enforced one and reported beside the test verdict.
 
-use crate::controls::{Cost, ExecutionConfig, TokenRecorder};
-use crate::criteria::{Criteria, CriterionTarget};
+use crate::controls::{Cost, ExecutionConfig, TokenLedger, TokenRecorder};
+use crate::criteria::{Criteria, CriterionTarget, Sample};
 use crate::experiment::{ContractExecutionResult, ExecutionEngine, SampleEvaluation};
 use crate::latency::{
     ConstraintConfidence, LatencyCriterion, LatencyDimension, ResolvedLatencyConstraint, resolver,
@@ -1117,10 +1117,13 @@ where
             let elapsed = start.elapsed();
             recorder.record(cost.tokens_recorded());
             let expected = contract.expected(input);
-            Ok(SampleEvaluation {
-                results: contract_criteria.evaluate(&output, expected.as_ref()),
-                elapsed,
-            })
+            let sample = Sample::new(input, &output)
+                .judged_input(contract.judged_input(input))
+                .expected(expected.as_ref());
+            // A judge's tokens are its own, never the service's.
+            let mut judge_tokens = TokenLedger::new();
+            let results = contract_criteria.evaluate_sample(&sample, &mut judge_tokens)?;
+            Ok(SampleEvaluation { results, elapsed })
         },
     )
     .unwrap_or_else(|defect| {

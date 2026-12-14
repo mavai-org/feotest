@@ -348,7 +348,7 @@ fn a_stock_instruction_is_sent_as_published_and_states_its_rubric_use() {
     assert_eq!(judge.content_configuration()["system-prompt"], stock.text());
     assert_eq!(judge.rubric_use(), RubricUse::Required);
     assert_eq!(
-        judge.stock().map(StockInstruction::identifier),
+        judge.stock_instruction().map(StockInstruction::identifier),
         Some("judge/equivalent@1")
     );
 }

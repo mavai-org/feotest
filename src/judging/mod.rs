@@ -64,6 +64,11 @@ pub trait Judge: Send + Sync {
         RubricUse::Unstated
     }
 
+    /// The stock instruction the judge is given, if it is given one.
+    fn stock_instruction(&self) -> Option<&'static StockInstruction> {
+        None
+    }
+
     /// The attempts the judge allows for one judgement: 1 unless it
     /// declares a retry policy. A run's records use it to tell a judge that
     /// used no retry from one that declares none.

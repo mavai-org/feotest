@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::controls::{Cost, ExecutionConfig, TokenRecorder};
+use crate::controls::{Cost, ExecutionConfig, TokenLedger, TokenRecorder};
+use crate::criteria::Sample;
 use crate::experiment::engine::{ContractExecutionResult, ExecutionEngine, SampleEvaluation};
 use crate::service_contract::ServiceContract;
 use crate::spec::optimization::{OptimizationSpec, OptimizeSpecWriter};
@@ -329,7 +330,12 @@ where
                         let elapsed = start.elapsed();
                         cost_recorder.record(cost.tokens_recorded());
                         let expected = service_contract.expected(input);
-                        let results = criteria.evaluate(&output, expected.as_ref());
+                        let sample = Sample::new(input, &output)
+                            .judged_input(service_contract.judged_input(input))
+                            .expected(expected.as_ref());
+                        // A judge's tokens are its own, never the service's.
+                        let mut judge_tokens = TokenLedger::new();
+                        let results = criteria.evaluate_sample(&sample, &mut judge_tokens)?;
                         projections.push(build_projection(sample_idx, "", &results, elapsed));
                         sample_idx += 1;
                         Ok(SampleEvaluation { results, elapsed })

@@ -100,12 +100,6 @@ impl LanguageModelJudge {
         &self.content
     }
 
-    /// The stock instruction the judge runs on, if it runs on one.
-    #[must_use]
-    pub const fn stock(&self) -> Option<&'static StockInstruction> {
-        self.stock
-    }
-
     /// The judge's own token budget, if it declares one. It is never the
     /// service's.
     #[must_use]
@@ -213,6 +207,10 @@ impl Judge for LanguageModelJudge {
 
     fn fingerprint(&self) -> &str {
         &self.fingerprint
+    }
+
+    fn stock_instruction(&self) -> Option<&'static StockInstruction> {
+        self.stock
     }
 
     fn rubric_use(&self) -> RubricUse {

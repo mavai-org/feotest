@@ -8,9 +8,9 @@
 use std::fmt;
 
 use crate::controls::Cost;
-use crate::criteria::Criteria;
+use crate::criteria::{Criteria, InputCheck, RubricSource};
 use crate::latency::LatencyCriterion;
-use crate::model::Defect;
+use crate::model::{Defect, Outcome};
 use crate::spec::namer::CovariateProfile;
 
 /// A named, repeatable service invocation together with how its responses are
@@ -25,7 +25,7 @@ use crate::spec::namer::CovariateProfile;
 // mavai-ref: JVI-SMQ2S1R — do not remove (resolves in mavai-orchestrator)
 pub trait ServiceContract: Send + Sync {
     /// The input fed to each invocation.
-    type Input;
+    type Input: 'static;
 
     /// The raw response the service returns — malformed or not. Criteria parse
     /// and judge it; a malformed response is a contract failure, not a defect.
@@ -101,6 +101,49 @@ pub trait ServiceContract: Send + Sync {
     /// override this to project it out.
     fn expected(&self, _input: &Self::Input) -> Option<Self::Output> {
         None
+    }
+
+    /// How an input of this contract reads to a judge: what was sent to the
+    /// service, as text.
+    ///
+    /// `None`, the default, means "not stated". A contract whose criteria
+    /// name a judge must state it: a judge asked about an input this gives
+    /// `None` for stops the run.
+    fn judged_input(&self, _input: &Self::Input) -> Option<String> {
+        None
+    }
+
+    /// A rubric drawn from each input, for a judge that compares the
+    /// response with one. The compiler checks the closure against this
+    /// contract's input type. Where it gives `None` for an input, the judge is
+    /// not asked for that input and the check counts skipped.
+    ///
+    /// The [`RubricSource`] forgets the input type: use it only in this
+    /// contract's own criteria.
+    fn rubric(
+        &self,
+        source: impl Fn(&Self::Input) -> Option<String> + Send + Sync + 'static,
+    ) -> RubricSource
+    where
+        Self: Sized,
+    {
+        RubricSource::of(source)
+    }
+
+    /// A deterministic check that sees the input as well as the value under
+    /// check, for [`satisfies_per_input`](crate::criteria::CriterionBuild::satisfies_per_input).
+    /// The compiler checks the closure against this contract's input type.
+    ///
+    /// The [`InputCheck`] forgets the input type: use it only in this
+    /// contract's own criteria.
+    fn per_input<T: 'static>(
+        &self,
+        check: impl Fn(&Self::Input, &T) -> Outcome + Send + Sync + 'static,
+    ) -> InputCheck<T>
+    where
+        Self: Sized,
+    {
+        InputCheck::of(check)
     }
 
     /// The contract's latency commitment, if any.

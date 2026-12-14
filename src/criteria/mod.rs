@@ -2,11 +2,18 @@
 //! into named criteria, each judged independently on every sample.
 //!
 //! A criterion is the unit of judgement. Each carries its own target and its
-//! own postconditions, and every criterion is evaluated on every sample — no
+//! own checks, and every criterion is evaluated on every sample — no
 //! short-circuit across criteria — so the run yields a pass rate per criterion
-//! rather than one aggregate figure. A criterion's per-sample outcome is
-//! two-valued ([`CriterionOutcome`]): a clean pass, or a fail carrying the
-//! reason. A failed transform is a fail, not a third state.
+//! rather than one aggregate figure. Within a criterion every check is
+//! evaluated too, in declaration order, and each failure is recorded.
+//!
+//! A check is a postcondition on the response ([`CriterionBuild::satisfies`]),
+//! a check that also sees the input ([`CriterionBuild::satisfies_per_input`]),
+//! or a judge ([`CriterionBuild::judged_by`], [`CriterionBuild::judged`]). A
+//! criterion's per-sample outcome ([`CriterionOutcome`]) is a pass, a fail
+//! carrying its violations, or undecided: no check failed but a judge gave no
+//! verdict. A judge is not asked once the trial has failed. A failed
+//! transform is a fail.
 //!
 //! ```
 //! use feotest::criteria::{Criteria, Criterion};
@@ -30,19 +37,27 @@
 //! ```
 
 mod builder;
+mod checks;
 mod counts;
 mod criterion;
+mod judged;
 mod result;
 
 pub use builder::{
     Constrained, CriterionBuild, EmpiricalCriterion, MatchingBuild, NormativeCriterion, Open,
     TransformingBuild,
 };
-pub use counts::{CriteriaCounts, CriterionCounts};
-pub use criterion::{Criterion, CriterionTarget};
-pub use result::{CriterionOutcome, CriterionSampleResult};
+pub use counts::{CriteriaCounts, CriterionCounts, JudgeCounts};
+pub use criterion::{Criterion, CriterionTarget, Sample};
+pub use judged::{InputCheck, JudgedPart, Judging, RubricSource};
+pub use result::{CriterionOutcome, CriterionSampleResult, JudgeCheck, JudgeCheckOutcome};
 
 use std::collections::HashSet;
+use std::sync::Arc;
+
+use crate::controls::TokenLedger;
+use crate::judging::Judge;
+use crate::model::Defect;
 
 /// The criteria of a contract: a non-empty, name-unique set of criteria
 /// evaluated independently on every sample.
@@ -80,13 +95,50 @@ impl<O: 'static> Criteria<O> {
     /// # Panics
     ///
     /// Panics if a reference-matching criterion is present and `expected` is
-    /// `None` (see [`Criterion::evaluate`]).
+    /// `None`, or if a criterion has a check that reads the input (see
+    /// [`Criterion::evaluate`]); [`evaluate_sample`](Self::evaluate_sample)
+    /// evaluates those.
     #[must_use]
     pub fn evaluate(&self, output: &O, expected: Option<&O>) -> Vec<CriterionSampleResult> {
         self.criteria
             .iter()
             .map(|criterion| criterion.evaluate(output, expected))
             .collect()
+    }
+
+    /// Evaluates every criterion on one sample, independently, yielding one
+    /// result per criterion in declaration order. Judges record the tokens
+    /// they spend in `tokens`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`Defect`] of a judge that cannot be used as configured;
+    /// the run stops.
+    ///
+    /// # Panics
+    ///
+    /// As [`Criterion::evaluate_sample`].
+    pub fn evaluate_sample(
+        &self,
+        sample: &Sample<'_, O>,
+        tokens: &mut TokenLedger,
+    ) -> Result<Vec<CriterionSampleResult>, Defect> {
+        self.criteria
+            .iter()
+            .map(|criterion| criterion.evaluate_sample(sample, tokens))
+            .collect()
+    }
+
+    /// Every judge the criteria name, once each, in order of first naming.
+    #[must_use]
+    pub fn judges(&self) -> Vec<Arc<dyn Judge>> {
+        let mut judges: Vec<Arc<dyn Judge>> = Vec::new();
+        for judge in self.criteria.iter().flat_map(Criterion::judges) {
+            if !judges.iter().any(|known| Arc::ptr_eq(known, judge)) {
+                judges.push(Arc::clone(judge));
+            }
+        }
+        judges
     }
 
     /// The number of criteria.

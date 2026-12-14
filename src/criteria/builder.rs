@@ -15,16 +15,14 @@
 //! themselves is preserved; everything else is set by independent calls.
 
 use std::marker::PhantomData;
+use std::sync::Arc;
 
-use crate::criteria::criterion::{Criterion, CriterionTarget};
+use crate::criteria::checks::{Check, Tally, require_rubric_use, run_checks, skip_judges};
+use crate::criteria::criterion::{Criterion, CriterionTarget, Evaluate, Parts};
+use crate::criteria::judged::{InputCheck, JudgedPart, Judging};
 use crate::criteria::result::CriterionSampleResult;
+use crate::judging::Judge;
 use crate::model::{ContractViolation, Outcome};
-
-/// A postcondition check over a value type `V`.
-type Check<V> = Box<dyn Fn(&V) -> Outcome + Send + Sync>;
-
-/// A postcondition over a value type `V`: a name plus its check.
-type NamedCheck<V> = (String, Check<V>);
 
 /// A transform from the output `O` to a value `T` the postconditions judge.
 type Transform<O, T> = Box<dyn Fn(&O) -> Result<T, ContractViolation> + Send + Sync>;
@@ -76,7 +74,7 @@ impl<O: 'static> NormativeCriterion<O> {
 
     /// An observational criterion that must show zero failures.
     #[must_use]
-    pub fn zero_failures(self) -> CriterionBuild<O> {
+    pub const fn zero_failures(self) -> CriterionBuild<O> {
         CriterionBuild::new(CriterionTarget::ZeroFailures)
     }
 }
@@ -97,13 +95,13 @@ impl<O: 'static> EmpiricalCriterion<O> {
 
     /// A criterion whose pass-rate target is derived from a baseline.
     #[must_use]
-    pub fn pass_rate(self) -> CriterionBuild<O> {
+    pub const fn pass_rate(self) -> CriterionBuild<O> {
         CriterionBuild::new(CriterionTarget::EmpiricalRate)
     }
 
     /// An observational criterion that must show zero failures.
     #[must_use]
-    pub fn zero_failures(self) -> CriterionBuild<O> {
+    pub const fn zero_failures(self) -> CriterionBuild<O> {
         CriterionBuild::new(CriterionTarget::ZeroFailures)
     }
 }
@@ -133,12 +131,12 @@ pub struct CriterionBuild<O, S = Open> {
     target: CriterionTarget,
     name: Option<String>,
     confidence: Option<f64>,
-    postconditions: Vec<NamedCheck<O>>,
+    postconditions: Vec<Check<O>>,
     _state: PhantomData<S>,
 }
 
 impl<O: 'static> CriterionBuild<O, Open> {
-    fn new(target: CriterionTarget) -> Self {
+    const fn new(target: CriterionTarget) -> Self {
         Self {
             target,
             name: None,
@@ -232,8 +230,48 @@ impl<O: 'static, S> CriterionBuild<O, S> {
         name: impl Into<String>,
         check: impl Fn(&O) -> Outcome + Send + Sync + 'static,
     ) -> CriterionBuild<O, Constrained> {
+        self.constrained(Check::plain(name, check))
+    }
+
+    /// Adds a deterministic check that sees the input as well as the
+    /// output, made by the contract with
+    /// [`ServiceContract::per_input`](crate::service_contract::ServiceContract::per_input).
+    #[must_use]
+    pub fn satisfies_per_input(
+        self,
+        name: impl Into<String>,
+        check: InputCheck<O>,
+    ) -> CriterionBuild<O, Constrained> {
+        self.constrained(Check::PerInput {
+            name: name.into(),
+            check,
+        })
+    }
+
+    /// Asks `judge` about the whole response, which is text.
+    ///
+    /// The judge is sent the input as the contract's
+    /// [`judged_input`](crate::service_contract::ServiceContract::judged_input)
+    /// gives it and the response. It is not asked once a check before it has
+    /// failed the trial; a trial it cannot decide is undecided.
+    #[must_use]
+    pub fn judged_by(self, judge: Arc<dyn Judge>) -> CriterionBuild<O, Constrained>
+    where
+        O: AsRef<str>,
+    {
+        self.judged(Judging::by(judge).whole_response())
+    }
+
+    /// Asks a judge about a chosen part of the response, with a rubric, or
+    /// both: see [`Judging`].
+    #[must_use]
+    pub fn judged(self, judging: JudgedPart<O>) -> CriterionBuild<O, Constrained> {
+        self.constrained(Check::Judged(judging))
+    }
+
+    fn constrained(self, check: Check<O>) -> CriterionBuild<O, Constrained> {
         let mut postconditions = self.postconditions;
-        postconditions.push((name.into(), Box::new(check)));
+        postconditions.push(check);
         CriterionBuild {
             target: self.target,
             name: self.name,
@@ -269,17 +307,24 @@ impl<O: 'static, S> CriterionBuild<O, S> {
     ///
     /// # Panics
     ///
-    /// Panics if no name was set (`name(..)`).
+    /// Panics if no name was set (`name(..)`), and if a judge is given a
+    /// rubric its instruction does not read, or none where it needs one.
     #[must_use]
     pub fn build(self) -> Criterion<O> {
         let name = require_name(self.name);
-        let post_names = names_of(&self.postconditions);
-        let checks: Vec<_> = self.postconditions.into_iter().map(|(_, c)| c).collect();
+        require_rubric_use(&self.postconditions);
+        let described = Described::of(&self.postconditions);
+        let checks = self.postconditions;
         let report_name = name.clone();
-        let evaluate = Box::new(move |output: &O, _expected: Option<&O>| {
-            run_checks(&report_name, output, &checks).unwrap_or_else(|| pass(&report_name))
+        let evaluate: Evaluate<O> = Box::new(move |output, _expected, reach| {
+            let mut tally = Tally::default();
+            run_checks(&report_name, &checks, output, reach, &mut tally)?;
+            Ok(tally.into_result(&report_name))
         });
-        Criterion::new(name, self.target, self.confidence, post_names, evaluate)
+        Criterion::new(
+            self.target,
+            described.into_parts(name, self.confidence, evaluate),
+        )
     }
 }
 
@@ -289,9 +334,9 @@ pub struct TransformingBuild<O, T> {
     target: CriterionTarget,
     name: Option<String>,
     confidence: Option<f64>,
-    pre: Vec<NamedCheck<O>>,
+    pre: Vec<Check<O>>,
     transform: Transform<O, T>,
-    postconditions: Vec<NamedCheck<T>>,
+    postconditions: Vec<Check<T>>,
 }
 
 impl<O: 'static, T: 'static> TransformingBuild<O, T> {
@@ -327,7 +372,37 @@ impl<O: 'static, T: 'static> TransformingBuild<O, T> {
         name: impl Into<String>,
         check: impl Fn(&T) -> Outcome + Send + Sync + 'static,
     ) -> Self {
-        self.postconditions.push((name.into(), Box::new(check)));
+        self.postconditions.push(Check::plain(name, check));
+        self
+    }
+
+    /// Adds a deterministic check that sees the input as well as the
+    /// transformed value, made by the contract with
+    /// [`ServiceContract::per_input`](crate::service_contract::ServiceContract::per_input).
+    #[must_use]
+    pub fn satisfies_per_input(mut self, name: impl Into<String>, check: InputCheck<T>) -> Self {
+        self.postconditions.push(Check::PerInput {
+            name: name.into(),
+            check,
+        });
+        self
+    }
+
+    /// Asks `judge` about the whole transformed value, which is text. See
+    /// [`CriterionBuild::judged_by`].
+    #[must_use]
+    pub fn judged_by(self, judge: Arc<dyn Judge>) -> Self
+    where
+        T: AsRef<str>,
+    {
+        self.judged(Judging::by(judge).whole_response())
+    }
+
+    /// Asks a judge about a chosen part of the transformed value, with a
+    /// rubric, or both: see [`Judging`].
+    #[must_use]
+    pub fn judged(mut self, judging: JudgedPart<T>) -> Self {
+        self.postconditions.push(Check::Judged(judging));
         self
     }
 
@@ -336,29 +411,37 @@ impl<O: 'static, T: 'static> TransformingBuild<O, T> {
     ///
     /// # Panics
     ///
-    /// Panics if no name was set (`name(..)`).
+    /// Panics if no name was set (`name(..)`), and if a judge is given a
+    /// rubric its instruction does not read, or none where it needs one.
     #[must_use]
     pub fn build(self) -> Criterion<O> {
         let name = require_name(self.name);
-        let mut post_names = names_of(&self.pre);
-        post_names.extend(names_of(&self.postconditions));
+        require_rubric_use(&self.pre);
+        require_rubric_use(&self.postconditions);
+        let mut described = Described::of(&self.pre);
+        described.extend(&self.postconditions);
 
-        let pre_checks: Vec<_> = self.pre.into_iter().map(|(_, c)| c).collect();
-        let post_checks: Vec<_> = self.postconditions.into_iter().map(|(_, c)| c).collect();
+        let pre_checks = self.pre;
+        let post_checks = self.postconditions;
         let transform = self.transform;
         let report_name = name.clone();
 
-        let evaluate = Box::new(move |output: &O, _expected: Option<&O>| {
-            if let Some(failed) = run_checks(&report_name, output, &pre_checks) {
-                return failed;
-            }
+        let evaluate: Evaluate<O> = Box::new(move |output, _expected, reach| {
+            let mut tally = Tally::default();
+            run_checks(&report_name, &pre_checks, output, reach, &mut tally)?;
             match transform(output) {
-                Err(violation) => CriterionSampleResult::fail(&report_name, violation),
-                Ok(value) => run_checks(&report_name, &value, &post_checks)
-                    .unwrap_or_else(|| pass(&report_name)),
+                Err(violation) => {
+                    tally.violate(violation);
+                    skip_judges(&post_checks, &mut tally);
+                }
+                Ok(value) => run_checks(&report_name, &post_checks, &value, reach, &mut tally)?,
             }
+            Ok(tally.into_result(&report_name))
         });
-        Criterion::new(name, self.target, self.confidence, post_names, evaluate)
+        Criterion::new(
+            self.target,
+            described.into_parts(name, self.confidence, evaluate),
+        )
     }
 }
 
@@ -414,38 +497,68 @@ impl<O: 'static> MatchingBuild<O> {
         let post_names = vec![name.clone()];
         let matcher = self.matcher;
         let report_name = name.clone();
-        let evaluate = Box::new(move |output: &O, expected: Option<&O>| {
+        let evaluate: Evaluate<O> = Box::new(move |output, expected, _reach| {
             let Some(expected) = expected else {
                 panic!(
                     "criterion '{report_name}' is a reference-matching criterion but the contract supplied no expected value for this sample; override ServiceContract::expected or replace matching(..) with satisfies(..)"
                 );
             };
-            match matcher(expected, output) {
-                Ok(()) => pass(&report_name),
+            Ok(match matcher(expected, output) {
+                Ok(()) => CriterionSampleResult::pass(&report_name),
                 Err(violation) => CriterionSampleResult::fail(&report_name, violation),
-            }
+            })
         });
-        Criterion::new(name, self.target, self.confidence, post_names, evaluate)
+        let parts = Parts {
+            name,
+            confidence: self.confidence,
+            postconditions: post_names,
+            judges: Vec::new(),
+            reads_input: false,
+            evaluate,
+        };
+        Criterion::new(self.target, parts)
     }
 }
 
-/// Runs checks in order; returns the first failure as a result, or `None` if
-/// all passed.
-fn run_checks<V>(criterion: &str, value: &V, checks: &[Check<V>]) -> Option<CriterionSampleResult> {
-    for check in checks {
-        if let Err(violation) = check(value) {
-            return Some(CriterionSampleResult::fail(criterion, violation));
+/// What a criterion's checks say about it: their names, its judges, and
+/// whether any reads the input.
+#[derive(Default)]
+struct Described {
+    names: Vec<String>,
+    judges: Vec<Arc<dyn Judge>>,
+    reads_input: bool,
+}
+
+impl Described {
+    fn of<V>(checks: &[Check<V>]) -> Self {
+        let mut described = Self::default();
+        described.extend(checks);
+        described
+    }
+
+    fn extend<V>(&mut self, checks: &[Check<V>]) {
+        for check in checks {
+            self.names.push(check.name());
+            self.judges.extend(check.judge().cloned());
+            self.reads_input |= check.reads_input();
         }
     }
-    None
-}
 
-fn pass(criterion: &str) -> CriterionSampleResult {
-    CriterionSampleResult::pass(criterion)
-}
-
-fn names_of<V>(postconditions: &[NamedCheck<V>]) -> Vec<String> {
-    postconditions.iter().map(|(n, _)| n.clone()).collect()
+    fn into_parts<O>(
+        self,
+        name: String,
+        confidence: Option<f64>,
+        evaluate: Evaluate<O>,
+    ) -> Parts<O> {
+        Parts {
+            name,
+            confidence,
+            postconditions: self.names,
+            judges: self.judges,
+            reads_input: self.reads_input,
+            evaluate,
+        }
+    }
 }
 
 fn require_name(name: Option<String>) -> String {

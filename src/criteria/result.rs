@@ -1,58 +1,151 @@
-//! The per-sample evaluation result for a single criterion.
+//! Per-criterion per-sample result.
 
+use crate::judging::{Judgement, Undelivered};
 use crate::model::ContractViolation;
 
-/// The two-valued outcome of evaluating one criterion on one sample.
-///
-/// A criterion either passes cleanly or fails with a reason. A failed
-/// transformation — when no testable value could be produced — is a `Fail`,
-/// not a third state: it counts in the criterion's denominator like any other
-/// failure. The inconclusive distinction is three-valued, but it lives at the
-/// aggregate criterion-verdict level, never here at the per-sample level.
+/// The per-sample outcome of a single criterion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CriterionOutcome {
-    /// Every postcondition held for this sample (and any transform succeeded).
+    /// Every check held.
     Pass,
-    /// The criterion did not hold for this sample.
+    /// At least one check did not hold: a failing postcondition, a failed
+    /// transform, or a judge that reported a failure.
     Fail,
+    /// No check failed, but a judge gave no verdict: it could not judge, or
+    /// no usable judgement arrived. Never a failure of the service.
+    Undecided,
 }
 
-/// The full per-sample record for one criterion: which criterion it is, its
-/// outcome, and — for a `Fail` — the violation that explains it.
+/// What became of one judged check on one sample.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JudgeCheckOutcome {
+    /// The judge decided: pass, fail, or cannot-judge.
+    Judged(Judgement),
+    /// No usable judgement arrived.
+    Undelivered(Undelivered),
+    /// The judge was not asked: the trial had already failed for the
+    /// criterion, or there was no rubric for this input.
+    Skipped,
+}
+
+/// One judged check's result on one sample.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JudgeCheck {
+    judge: String,
+    fingerprint: String,
+    outcome: JudgeCheckOutcome,
+    attempts: u32,
+}
+
+impl JudgeCheck {
+    pub(crate) const fn new(
+        judge: String,
+        fingerprint: String,
+        outcome: JudgeCheckOutcome,
+        attempts: u32,
+    ) -> Self {
+        Self {
+            judge,
+            fingerprint,
+            outcome,
+            attempts,
+        }
+    }
+
+    /// The judge, by name.
+    #[must_use]
+    pub fn judge(&self) -> &str {
+        &self.judge
+    }
+
+    /// The judge's fingerprint.
+    #[must_use]
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
+    /// What became of the check.
+    #[must_use]
+    pub const fn outcome(&self) -> &JudgeCheckOutcome {
+        &self.outcome
+    }
+
+    /// The requests made: 0 when the judge was not asked.
+    #[must_use]
+    pub const fn attempts(&self) -> u32 {
+        self.attempts
+    }
+
+    /// Whether the judge left the trial undecided.
+    #[must_use]
+    pub const fn undecided(&self) -> bool {
+        matches!(
+            self.outcome,
+            JudgeCheckOutcome::Undelivered(_)
+                | JudgeCheckOutcome::Judged(Judgement::CannotJudge { .. })
+        )
+    }
+}
+
+/// One criterion's result on one sample.
 ///
-/// A `Pass` carries no reason. A `Fail` always carries the violation that
-/// caused it: either a failing postcondition or a failed transformation,
-/// distinguished by the violation's check name.
+/// Every check of the criterion is evaluated, so a failed result carries
+/// every violation, in declaration order. A judge is the one check not
+/// evaluated once the trial has definitely failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CriterionSampleResult {
     criterion: String,
     outcome: CriterionOutcome,
-    reason: Option<ContractViolation>,
+    violations: Vec<ContractViolation>,
+    judge_checks: Vec<JudgeCheck>,
 }
 
 impl CriterionSampleResult {
-    /// A clean pass for the named criterion.
+    /// A clean pass: every check held.
     #[must_use]
     pub fn pass(criterion: impl Into<String>) -> Self {
         Self {
             criterion: criterion.into(),
             outcome: CriterionOutcome::Pass,
-            reason: None,
+            violations: Vec::new(),
+            judge_checks: Vec::new(),
         }
     }
 
-    /// A failure for the named criterion, carrying the violation that caused
-    /// it (a failing postcondition or a failed transformation).
+    /// A failure with one violation.
     #[must_use]
     pub fn fail(criterion: impl Into<String>, reason: ContractViolation) -> Self {
         Self {
             criterion: criterion.into(),
             outcome: CriterionOutcome::Fail,
-            reason: Some(reason),
+            violations: vec![reason],
+            judge_checks: Vec::new(),
         }
     }
 
-    /// The criterion this result belongs to.
+    /// The result of a sample's checks: a failure if any check did not
+    /// hold; otherwise undecided if a judge gave no verdict; otherwise a pass.
+    pub(crate) fn of(
+        criterion: String,
+        violations: Vec<ContractViolation>,
+        judge_checks: Vec<JudgeCheck>,
+    ) -> Self {
+        let outcome = if !violations.is_empty() {
+            CriterionOutcome::Fail
+        } else if judge_checks.iter().any(JudgeCheck::undecided) {
+            CriterionOutcome::Undecided
+        } else {
+            CriterionOutcome::Pass
+        };
+        Self {
+            criterion,
+            outcome,
+            violations,
+            judge_checks,
+        }
+    }
+
+    /// The criterion's name.
     #[must_use]
     pub fn criterion(&self) -> &str {
         &self.criterion
@@ -64,15 +157,96 @@ impl CriterionSampleResult {
         self.outcome
     }
 
-    /// The violation explaining a `Fail`, or `None` for a `Pass`.
+    /// The first violation, when the criterion failed.
     #[must_use]
-    pub const fn reason(&self) -> Option<&ContractViolation> {
-        self.reason.as_ref()
+    pub fn reason(&self) -> Option<&ContractViolation> {
+        self.violations.first()
     }
 
-    /// Whether this sample passed the criterion.
+    /// Every violation, in declaration order.
+    #[must_use]
+    pub fn violations(&self) -> &[ContractViolation] {
+        &self.violations
+    }
+
+    /// Each judged check's result, in declaration order.
+    #[must_use]
+    pub fn judge_checks(&self) -> &[JudgeCheck] {
+        &self.judge_checks
+    }
+
+    /// `true` iff the outcome is [`CriterionOutcome::Pass`].
     #[must_use]
     pub const fn passed(&self) -> bool {
         matches!(self.outcome, CriterionOutcome::Pass)
+    }
+
+    /// `true` iff the outcome is [`CriterionOutcome::Undecided`].
+    #[must_use]
+    pub const fn undecided(&self) -> bool {
+        matches!(self.outcome, CriterionOutcome::Undecided)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::judging::DeliveryCause;
+
+    fn check(outcome: JudgeCheckOutcome) -> JudgeCheck {
+        JudgeCheck::new("j".into(), "f".into(), outcome, 1)
+    }
+
+    #[test]
+    fn a_violation_makes_a_failure_whatever_the_judges_said() {
+        let result = CriterionSampleResult::of(
+            "c".into(),
+            vec![ContractViolation::new("a", "x")],
+            vec![check(JudgeCheckOutcome::Judged(Judgement::cannot_judge(
+                "?",
+            )))],
+        );
+        assert_eq!(result.outcome(), CriterionOutcome::Fail);
+    }
+
+    #[test]
+    fn a_judge_without_a_verdict_leaves_the_trial_undecided() {
+        for outcome in [
+            JudgeCheckOutcome::Judged(Judgement::cannot_judge("?")),
+            JudgeCheckOutcome::Undelivered(Undelivered::delivery(
+                DeliveryCause::ServerError,
+                "503",
+            )),
+        ] {
+            let result = CriterionSampleResult::of("c".into(), vec![], vec![check(outcome)]);
+            assert!(result.undecided());
+        }
+    }
+
+    #[test]
+    fn decided_and_skipped_judges_leave_a_pass() {
+        let result = CriterionSampleResult::of(
+            "c".into(),
+            vec![],
+            vec![
+                check(JudgeCheckOutcome::Judged(Judgement::pass())),
+                check(JudgeCheckOutcome::Skipped),
+            ],
+        );
+        assert!(result.passed());
+    }
+
+    #[test]
+    fn every_violation_is_kept_in_order() {
+        let result = CriterionSampleResult::of(
+            "c".into(),
+            vec![
+                ContractViolation::new("a", "x"),
+                ContractViolation::new("b", "y"),
+            ],
+            vec![],
+        );
+        assert_eq!(result.reason().map(ContractViolation::check), Some("a"));
+        assert_eq!(result.violations().len(), 2);
     }
 }
