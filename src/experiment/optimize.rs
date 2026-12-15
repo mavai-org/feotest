@@ -24,7 +24,7 @@ use serde::Serialize;
 use crate::controls::{Cost, ExecutionConfig, TokenLedger, TokenRecorder};
 use crate::criteria::Sample;
 use crate::experiment::engine::{ContractExecutionResult, ExecutionEngine, SampleEvaluation};
-use crate::service_contract::ServiceContract;
+use crate::service_contract::{ServiceContract, require_judged_input};
 use crate::spec::optimization::{OptimizationSpec, OptimizeSpecWriter};
 use crate::spec::projection::{SampleProjection, build_projection};
 
@@ -306,6 +306,7 @@ where
         for iteration in 0..self.max_iterations {
             let service_contract = (self.factory)(&current_factor);
             let criteria = service_contract.criteria();
+            require_judged_input(&service_contract, &criteria, self.inputs);
 
             let config = ExecutionConfig::new(self.samples_per_iteration);
             let recorder = TokenRecorder::new();

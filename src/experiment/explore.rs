@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use crate::controls::{Cost, ExecutionConfig, TokenLedger, TokenRecorder};
 use crate::criteria::Sample;
 use crate::experiment::engine::{ContractExecutionResult, ExecutionEngine, SampleEvaluation};
-use crate::service_contract::ServiceContract;
+use crate::service_contract::{ServiceContract, require_judged_input};
 use crate::spec::baseline::ExecutionBlock;
 use crate::spec::common::{build_cost_block, build_failure_distribution, now_iso8601, round4};
 use crate::spec::explore::{
@@ -169,6 +169,7 @@ where
         for factor in &self.factors {
             let service_contract = (self.factory)(factor);
             let criteria = service_contract.criteria();
+            require_judged_input(&service_contract, &criteria, self.inputs);
             let name = factor.to_string();
 
             let exec_config = ExecutionConfig::new(self.samples_per_config);

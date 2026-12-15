@@ -129,6 +129,15 @@ impl<O: 'static> Criteria<O> {
             .collect()
     }
 
+    /// The first criterion that names a judge, with the name of the first
+    /// judge it names.
+    #[must_use]
+    pub fn first_judged(&self) -> Option<(&str, &str)> {
+        self.criteria
+            .iter()
+            .find_map(|c| c.judges().first().map(|judge| (c.name(), judge.name())))
+    }
+
     /// Every judge the criteria name, once each, in order of first naming.
     #[must_use]
     pub fn judges(&self) -> Vec<Arc<dyn Judge>> {

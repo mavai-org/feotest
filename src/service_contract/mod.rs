@@ -107,8 +107,8 @@ pub trait ServiceContract: Send + Sync {
     /// service, as text.
     ///
     /// `None`, the default, means "not stated". A contract whose criteria
-    /// name a judge must state it: a judge asked about an input this gives
-    /// `None` for stops the run.
+    /// name a judge must state it for every input: a run is refused before
+    /// its first sample if this gives `None` for any of them.
     fn judged_input(&self, _input: &Self::Input) -> Option<String> {
         None
     }
@@ -154,6 +154,37 @@ pub trait ServiceContract: Send + Sync {
     /// the contract makes no latency assertion.
     fn latency(&self) -> Option<LatencyCriterion> {
         None
+    }
+}
+
+/// Refuses, before the first sample, a contract whose criteria name a judge
+/// but which does not say how each of its inputs reads to a judge.
+///
+/// # Panics
+///
+/// Panics, naming the criterion, the judge and the first input without a
+/// judged reading, when [`ServiceContract::judged_input`] gives `None` for
+/// any input.
+pub(crate) fn require_judged_input<C: ServiceContract>(
+    contract: &C,
+    criteria: &Criteria<C::Output>,
+    inputs: &[C::Input],
+) where
+    C::Output: 'static,
+{
+    let Some((criterion, judge)) = criteria.first_judged() else {
+        return;
+    };
+    if let Some(position) = inputs
+        .iter()
+        .position(|input| contract.judged_input(input).is_none())
+    {
+        panic!(
+            "criterion '{criterion}' names judge '{judge}', but the contract does not say how \
+             input {} of {} reads to a judge: implement ServiceContract::judged_input",
+            position + 1,
+            inputs.len()
+        );
     }
 }
 
@@ -411,6 +442,68 @@ pub fn validate_covariates(covariates: &[CovariateDeclaration]) {
 mod tests {
     use super::*;
     use crate::criteria::Criterion;
+
+    /// Judges its responses, and reads every input but "unreadable" to a judge.
+    struct Judged {
+        judged: bool,
+    }
+
+    impl ServiceContract for Judged {
+        type Input = String;
+        type Output = String;
+
+        fn id(&self) -> &'static str {
+            "judged"
+        }
+
+        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+            Ok(input.clone())
+        }
+
+        fn judged_input(&self, input: &String) -> Option<String> {
+            (input != "unreadable").then(|| input.clone())
+        }
+
+        fn criteria(&self) -> Criteria<String> {
+            let build = Criterion::meeting().pass_rate(0.9).name("safe");
+            Criteria::of([if self.judged {
+                build
+                    .judged_by(
+                        crate::judging::ScriptedJudge::named("safe-advice")
+                            .answering(|_| crate::judging::Judgement::pass()),
+                    )
+                    .build()
+            } else {
+                build.satisfies("holds", |_: &String| Ok(())).build()
+            }])
+        }
+    }
+
+    fn inputs(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|&t| t.to_owned()).collect()
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "criterion 'safe' names judge 'safe-advice', but the contract \
+                               does not say how input 2 of 3 reads to a judge"
+    )]
+    fn a_judged_contract_is_refused_when_an_input_has_no_judged_reading() {
+        let contract = Judged { judged: true };
+        require_judged_input(
+            &contract,
+            &contract.criteria(),
+            &inputs(&["a", "unreadable", "c"]),
+        );
+    }
+
+    #[test]
+    fn a_contract_is_let_through_when_every_input_reads_or_no_judge_is_named() {
+        let judged = Judged { judged: true };
+        require_judged_input(&judged, &judged.criteria(), &inputs(&["a", "b"]));
+        let plain = Judged { judged: false };
+        require_judged_input(&plain, &plain.criteria(), &inputs(&["unreadable"]));
+    }
 
     /// A single always-pass criterion for fixtures that exercise the trait's
     /// metadata/identity surface rather than response judging.

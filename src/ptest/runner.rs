@@ -24,8 +24,8 @@ use crate::ptest::diagnostics;
 use crate::ptest::disclosure;
 use crate::ptest::judge::{self, CriterionContext};
 use crate::ptest::preflight::{self, Configuration, RefusedPart, Requirement};
-use crate::service_contract::CovariateContext;
 use crate::service_contract::ServiceContract;
+use crate::service_contract::{CovariateContext, require_judged_input};
 use crate::spec::{BaselineSpec, SpecResolver};
 use crate::statistics::decision::{DimensionDecisions, compose_overall_verdict};
 use crate::statistics::feasibility::feasibility_check;
@@ -1104,6 +1104,7 @@ fn run_contract_sampling<C: ServiceContract>(
 where
     C::Output: 'static,
 {
+    require_judged_input(contract, contract_criteria, inputs);
     let recorder = token_recorder.clone();
     ExecutionEngine::run_contract(
         config,

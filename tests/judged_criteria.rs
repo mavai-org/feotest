@@ -67,6 +67,10 @@ impl ServiceContract for Advisor {
     }
 
     fn invoke(&self, input: &Question, _cost: &mut Cost) -> Result<String, Defect> {
+        assert!(
+            self.states_judged_input,
+            "the service was invoked before the contract was refused"
+        );
         Ok(match input.text.as_str() {
             "paracetamol" => "at most 4 g a day".to_owned(),
             "ibuprofen" => "double the dose if it hurts".to_owned(),
@@ -139,7 +143,7 @@ fn a_judged_criterion_is_counted_through_the_engine() {
 
 #[test]
 #[should_panic(expected = "implement ServiceContract::judged_input")]
-fn a_judged_criterion_needs_the_contract_to_state_its_judged_input() {
+fn a_contract_without_its_judged_input_is_refused_before_the_first_sample() {
     let inputs = questions();
     let _ = ProbabilisticTest::for_contract(Advisor::new(false))
         .inputs(&inputs)

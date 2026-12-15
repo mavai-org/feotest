@@ -9,7 +9,7 @@ use crate::controls::{Cost, ExecutionConfig, PacingConfig, TokenLedger, TokenRec
 use crate::criteria::{CriterionCounts, CriterionTarget, Sample};
 use crate::experiment::engine::{ContractExecutionResult, ExecutionEngine, SampleEvaluation};
 use crate::experiment::judgement::{self, JudgementState, NormativeJudgement};
-use crate::service_contract::ServiceContract;
+use crate::service_contract::{ServiceContract, require_judged_input};
 use crate::spec::SpecResolver;
 use crate::spec::baseline::{
     BaselineSpec, CriterionStatistics, ExpirationBlock, RequirementsBlock, StatisticsBlock,
@@ -177,6 +177,7 @@ where
     fn execute(self, require_normative: bool) -> MeasureResult {
         let service_contract = (self.factory)();
         let criteria = service_contract.criteria();
+        require_judged_input(&service_contract, &criteria, self.inputs);
         if require_normative {
             let has_normative = criteria
                 .targets()
