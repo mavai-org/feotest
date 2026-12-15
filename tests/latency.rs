@@ -3,6 +3,8 @@
 //! Covers the acceptance scenarios enumerated in
 //! `plan/DES-LATENCY.md::Acceptance tests`.
 
+mod common;
+
 use std::time::Duration;
 
 use feotest::latency::{EvaluationStatus, LatencyCriterion, Percentile};
@@ -124,8 +126,8 @@ fn scenario_no_latency_config_dimension_absent() {
 fn scenario_explicit_p95_met() {
     let inputs = vec!["input".to_string()];
     let result = ProbabilisticTest::for_contract(
-        SleepingContract::new("latency-scenario-2", Duration::from_millis(10))
-            .p95(Duration::from_millis(50)),
+        SleepingContract::new("latency-scenario-2", common::QUICK_SERVICE)
+            .p95(common::GENEROUS_P95_CEILING),
     )
     .inputs(&inputs)
     .approach(threshold_first(60, 0.80))

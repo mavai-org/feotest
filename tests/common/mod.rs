@@ -8,11 +8,29 @@
 )]
 
 use std::path::Path;
+use std::time::Duration;
 
 use feotest::ptest::ProbabilisticTest;
 use feotest::ptest::builder::ThresholdApproach;
 use feotest::service_contract::ServiceContract;
 use feotest::spec::SpecResolver;
+
+// ---------------------------------------------------------------------------
+// Latency margins
+// ---------------------------------------------------------------------------
+
+/// The time a sleeping test service takes, for a test that expects a p95
+/// ceiling to be met.
+///
+/// A p95 ceiling decided over 60 samples passes only when all 60 meet it, so
+/// a single pause the operating system imposes on a busy machine fails the
+/// test. Service time and ceiling are kept far apart for that reason: a
+/// failure needs a pause of about a second, not of a few tens of
+/// milliseconds.
+pub const QUICK_SERVICE: Duration = Duration::from_millis(1);
+
+/// A p95 ceiling [`QUICK_SERVICE`] meets on any machine fit to run the suite.
+pub const GENEROUS_P95_CEILING: Duration = Duration::from_secs(1);
 
 // ---------------------------------------------------------------------------
 // Service contract helpers
