@@ -144,8 +144,8 @@ fn smoke_normative_warnings_render() {
 fn latency_section_renders_when_thresholds_set() {
     let inputs = vec!["input".to_string()];
     let result = ProbabilisticTest::for_contract(LatencyContract {
-        latency: Duration::from_millis(10),
-        p95_ceiling: Duration::from_millis(50),
+        latency: common::QUICK_SERVICE,
+        p95_ceiling: common::GENEROUS_P95_CEILING,
     })
     .inputs(&inputs)
     // The explicit p95 ceiling is a requirement: 59 successful latencies are
