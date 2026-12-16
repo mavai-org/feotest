@@ -10,7 +10,7 @@ use std::fmt;
 use crate::controls::Cost;
 use crate::criteria::{Criteria, InputCheck, RubricSource};
 use crate::latency::LatencyCriterion;
-use crate::model::{Defect, Outcome};
+use crate::model::{InvokeError, Outcome};
 use crate::spec::namer::CovariateProfile;
 
 /// A named, repeatable service invocation together with how its responses are
@@ -71,18 +71,20 @@ pub trait ServiceContract: Send + Sync {
 
     /// Invokes the service once, producing its raw response.
     ///
-    /// Returns `Ok(output)` whenever a response — well-formed or malformed —
+    /// Returns `Ok(output)` whenever a response, well-formed or malformed,
     /// comes back; the response is judged by [`criteria`](Self::criteria).
-    /// Returns `Err(Defect)` only when *no* response is obtainable (a transport
-    /// failure, or a panic-class fault): a defect aborts the run, subject to
-    /// the exception policy, rather than counting as a failed sample.
     ///
-    /// The service call reports its token cost through `cost`.
+    /// The service call reports the tokens of each model call it makes
+    /// through `cost`, with [`Cost::record`].
     ///
     /// # Errors
     ///
-    /// Returns `Err(Defect)` when the service yields no response at all.
-    fn invoke(&self, input: &Self::Input, cost: &mut Cost) -> Result<Self::Output, Defect>;
+    /// [`InvokeError::Undelivered`] when nothing usable came back, with its
+    /// delivery cause (a 429, a 5xx, a timeout, an unreachable endpoint):
+    /// the sample fails with that cause, and the run goes on.
+    /// [`InvokeError::Defect`] when the service cannot be used as
+    /// configured: the run stops. A panic in `invoke` is a defect too.
+    fn invoke(&self, input: &Self::Input, cost: &mut Cost) -> Result<Self::Output, InvokeError>;
 
     /// The acceptance criteria for this contract.
     ///
@@ -456,7 +458,7 @@ mod tests {
             "judged"
         }
 
-        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
             Ok(input.clone())
         }
 
@@ -533,7 +535,7 @@ mod tests {
             5
         }
 
-        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
             Ok(input.clone())
         }
 
@@ -561,7 +563,7 @@ mod tests {
                 "minimal"
             }
 
-            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
                 Ok(input.clone())
             }
 
@@ -588,7 +590,7 @@ mod tests {
             fn id(&self) -> &'static str {
                 "with-latency"
             }
-            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
                 Ok(input.clone())
             }
             fn criteria(&self) -> Criteria<String> {
@@ -646,7 +648,7 @@ mod tests {
             "configurable"
         }
 
-        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
             Ok(input.clone())
         }
 
@@ -803,7 +805,7 @@ mod tests {
                     CovariateDeclaration::new("llm_model", CovariateCategory::ExternalDependency),
                 ]
             }
-            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
                 Ok(input.clone())
             }
             fn criteria(&self) -> Criteria<String> {
@@ -850,7 +852,7 @@ mod tests {
             fn resolve_covariates(&self) -> CovariateProfile {
                 CovariateProfile::builder().put("region", "EU").build()
             }
-            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
                 Ok(input.clone())
             }
             fn criteria(&self) -> Criteria<String> {

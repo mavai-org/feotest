@@ -24,7 +24,7 @@ mod stock;
 
 use crate::controls::TokenLedger;
 
-pub use failure::{DeliveryCause, JudgeFailure, Undelivered};
+pub use failure::{DeliveryCause, JudgeDefect, JudgeFailure, Undelivered};
 pub use fingerprint::{canonical_text, fingerprint_of};
 pub use judgement::{Judged, Judgement};
 #[cfg(feature = "language-model-judge")]
@@ -74,6 +74,14 @@ pub trait Judge: Send + Sync {
     /// used no retry from one that declares none.
     fn attempts_allowed(&self) -> u32 {
         1
+    }
+
+    /// The judge's own token budget, if it declares one: it is never the
+    /// service's. Before each sample the run stops if the tokens the judge
+    /// has spent in it reach this budget, and the run's records name the
+    /// judge as the budget's owner.
+    fn token_budget(&self) -> Option<u64> {
+        None
     }
 
     /// Asks for one judgement.

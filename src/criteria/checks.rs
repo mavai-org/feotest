@@ -10,8 +10,8 @@ use std::sync::Arc;
 use crate::criteria::criterion::Reach;
 use crate::criteria::judged::{InputCheck, JudgedPart};
 use crate::criteria::result::{CriterionSampleResult, JudgeCheck, JudgeCheckOutcome};
-use crate::judging::{Judge, JudgeFailure, JudgeRequest, Judgement, RubricUse};
-use crate::model::{ContractViolation, Defect, Outcome};
+use crate::judging::{Judge, JudgeDefect, JudgeFailure, JudgeRequest, Judgement, RubricUse};
+use crate::model::{ContractViolation, Outcome};
 
 type Plain<V> = Box<dyn Fn(&V) -> Outcome + Send + Sync>;
 
@@ -77,14 +77,14 @@ impl Tally {
 ///
 /// # Errors
 ///
-/// The defect of a judge that cannot be used: the run stops.
+/// The [`JudgeDefect`] of a judge that cannot be used: the run stops.
 pub fn run_checks<V>(
     criterion: &str,
     checks: &[Check<V>],
     value: &V,
     reach: &mut Reach<'_>,
     tally: &mut Tally,
-) -> Result<(), Defect> {
+) -> Result<(), JudgeDefect> {
     for check in checks {
         match check {
             Check::Plain { check, .. } => {
@@ -118,7 +118,7 @@ fn ask<V>(
     value: &V,
     reach: &mut Reach<'_>,
     tally: &mut Tally,
-) -> Result<(), Defect> {
+) -> Result<(), JudgeDefect> {
     let judge = part.judge.as_ref();
     if !tally.violations.is_empty() {
         tally.judge_checks.push(skipped(judge));
@@ -160,7 +160,9 @@ fn ask<V>(
             let attempts = undelivered.attempts();
             (JudgeCheckOutcome::Undelivered(undelivered), attempts)
         }
-        Err(JudgeFailure::Defect(defect)) => return Err(defect),
+        Err(JudgeFailure::Defect(defect)) => {
+            return Err(JudgeDefect::new(judge.name(), defect));
+        }
     };
     tally.judge_checks.push(JudgeCheck::new(
         judge.name().to_owned(),
@@ -171,7 +173,7 @@ fn ask<V>(
     Ok(())
 }
 
-fn skipped(judge: &dyn Judge) -> JudgeCheck {
+pub fn skipped(judge: &dyn Judge) -> JudgeCheck {
     JudgeCheck::new(
         judge.name().to_owned(),
         judge.fingerprint().to_owned(),
@@ -411,6 +413,7 @@ mod tests {
         let defect = criterion
             .evaluate_sample(&sample, &mut TokenLedger::new())
             .unwrap_err();
+        assert_eq!(defect.judge(), "failing");
         assert!(defect.to_string().contains("401"));
     }
 

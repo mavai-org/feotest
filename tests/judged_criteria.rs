@@ -7,7 +7,7 @@ use std::sync::Arc;
 use feotest::controls::Cost;
 use feotest::criteria::{Criteria, Criterion, Judging};
 use feotest::judging::{Judge, Judgement, ScriptedJudge};
-use feotest::model::{ContractViolation, Defect};
+use feotest::model::{ContractViolation, InvokeError};
 use feotest::ptest::ProbabilisticTest;
 use feotest::service_contract::ServiceContract;
 
@@ -66,7 +66,7 @@ impl ServiceContract for Advisor {
         "advice.dosage"
     }
 
-    fn invoke(&self, input: &Question, _cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, input: &Question, _cost: &mut Cost) -> Result<String, InvokeError> {
         assert!(
             self.states_judged_input,
             "the service was invoked before the contract was refused"

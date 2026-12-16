@@ -96,14 +96,15 @@ pub enum BudgetExhaustedBehavior {
     EvaluatePartial,
 }
 
-/// How the execution engine treats a defect during a sample — an `Err(Defect)`
-/// from the service invocation or a caught panic.
+/// How the execution engine treats a defect during a sample — an
+/// `InvokeError::Defect` from the service invocation, a judge's defect, or a
+/// caught panic.
 ///
 /// The contract-driven engine wraps each sample in `catch_unwind`, so a panic
 /// is caught and treated as a defect rather than tearing down the run. A defect
 /// is not a contract violation: it aborts the run. Only the `Abort` variant
-/// exists today; a "count as a failed sample" variant is left for future
-/// extensibility.
+/// exists: a failed delivery that may pass is not a defect but an
+/// `InvokeError::Undelivered`, already counted as a failed sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExceptionHandling {
     /// Abort the entire test run immediately.
@@ -177,6 +178,8 @@ pub struct TerminationInfo {
     reason: TerminationReason,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    budget_owner: Option<String>,
 }
 
 impl TerminationInfo {
@@ -186,7 +189,23 @@ impl TerminationInfo {
         Self {
             reason,
             detail: None,
+            budget_owner: None,
         }
+    }
+
+    /// Names the judge whose budget ran out. Absent, a budget's exhaustion
+    /// was the service under test's.
+    #[must_use]
+    pub fn with_budget_owner(mut self, owner: impl Into<String>) -> Self {
+        self.budget_owner = Some(owner.into());
+        self
+    }
+
+    /// The judge whose budget ran out; `None` when the run ended for any
+    /// other reason, or on the service's own budget.
+    #[must_use]
+    pub fn budget_owner(&self) -> Option<&str> {
+        self.budget_owner.as_deref()
     }
 
     /// Adds a detail message.

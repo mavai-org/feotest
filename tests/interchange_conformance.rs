@@ -19,7 +19,7 @@ use feotest::criteria::{Criteria, Criterion};
 use feotest::experiment::{
     ExploreExperiment, FactorMutator, IterationRecord, ObservedPassRate, OptimizeExperiment,
 };
-use feotest::model::{ContractViolation, Defect};
+use feotest::model::{ContractViolation, InvokeError};
 use feotest::service_contract::ServiceContract;
 use feotest::spec::explore::ExplorationSpec;
 use feotest::spec::optimization::OptimizationSpec;
@@ -48,7 +48,7 @@ impl ServiceContract for FlakyService {
         "flaky"
     }
 
-    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
         Ok(input.clone())
     }
 
@@ -361,7 +361,7 @@ impl ServiceContract for ContentEmbeddingService {
         "content-embedding"
     }
 
-    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
         Ok(input.clone())
     }
 

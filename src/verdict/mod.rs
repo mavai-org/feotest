@@ -11,7 +11,9 @@ mod assessment;
 pub mod enforcement;
 mod record;
 
-pub use assessment::{CriterionMode, CriterionRow, FunctionalAssessment};
+pub use assessment::{
+    CriterionMode, CriterionRow, DECIDED_BY_JUDGE_FAILURES, FunctionalAssessment,
+};
 pub use enforcement::AssertionEnforcement;
 pub use record::{
     BaselineProvenance, ComplianceEvidence, CovariateStatus, DesignDisclosure, Misalignment,

@@ -8,9 +8,9 @@
 //! Companion §1.4.6, §12.6). An advisory dimension is decided exactly as an
 //! enforced one and reported beside the test verdict.
 
-use crate::controls::{Cost, ExecutionConfig, TokenLedger, TokenRecorder};
-use crate::criteria::{Criteria, CriterionTarget, Sample};
-use crate::experiment::{ContractExecutionResult, ExecutionEngine, SampleEvaluation};
+use crate::controls::{ExecutionConfig, TokenRecorder};
+use crate::criteria::{Criteria, CriterionTarget};
+use crate::experiment::{ContractExecutionResult, ExecutionEngine, judge_budgets, sample_contract};
 use crate::latency::{
     ConstraintConfidence, LatencyCriterion, LatencyDimension, ResolvedLatencyConstraint, resolver,
 };
@@ -792,25 +792,22 @@ fn build_criterion_rows<O: 'static>(
 /// preferring its own per-criterion measurement and falling back to the
 /// whole-contract aggregate when the baseline predates per-criterion capture.
 fn criterion_baseline(name: &str, spec: &BaselineSpec) -> CriterionBaselineTally {
-    let (successes, trials) = spec
-        .statistics
+    spec.statistics
         .per_criterion
         .as_ref()
         .and_then(|per| per.get(name))
-        .map_or(
-            (spec.statistics.successes, spec.execution.samples_executed),
-            |criterion| {
-                (
-                    criterion.successes,
-                    criterion.successes + criterion.failures,
-                )
+        .map_or_else(
+            || CriterionBaselineTally {
+                criterion_name: name.to_owned(),
+                ..aggregate_tally(spec)
             },
-        );
-    CriterionBaselineTally {
-        criterion_name: name.to_owned(),
-        successes,
-        trials,
-    }
+            |criterion| CriterionBaselineTally {
+                criterion_name: name.to_owned(),
+                successes: criterion.successes,
+                trials: criterion.successes + criterion.failures + criterion.undecided,
+                undecided: criterion.undecided,
+            },
+        )
 }
 
 /// The baseline's whole-contract tally.
@@ -819,6 +816,7 @@ fn aggregate_tally(spec: &BaselineSpec) -> CriterionBaselineTally {
         criterion_name: "contract aggregate".to_owned(),
         successes: spec.statistics.successes,
         trials: spec.execution.samples_executed,
+        undecided: spec.statistics.undecided,
     }
 }
 
@@ -940,6 +938,9 @@ fn apply_budget_exhaustion_policy(
     verdict: Verdict,
     warnings: &mut Vec<Warning>,
 ) -> Verdict {
+    if let Some(judge) = summary.termination().budget_owner() {
+        return judge_budget_exhausted(judge, summary, warnings);
+    }
     let budget_name = match summary.termination().reason() {
         TerminationReason::TimeBudgetExhausted => "time",
         TerminationReason::TokenBudgetExhausted => "token",
@@ -986,6 +987,26 @@ fn apply_budget_exhaustion_policy(
             verdict
         }
     }
+}
+
+/// A judge's token budget ran out: the verdict is INCONCLUSIVE, whatever
+/// the samples run so far show, because a judge's exhaustion is never
+/// charged to the service.
+fn judge_budget_exhausted(
+    judge: &str,
+    summary: &ExecutionSummary,
+    warnings: &mut Vec<Warning>,
+) -> Verdict {
+    warnings.push(Warning::new(
+        "JUDGE_BUDGET_EXHAUSTED",
+        format!(
+            "judge '{judge}' exhausted its token budget; completed {}/{} samples; \
+             the verdict is inconclusive, since a judge's budget is never the service's",
+            summary.samples_executed(),
+            summary.samples_planned()
+        ),
+    ));
+    Verdict::Inconclusive
 }
 
 /// Given the baseline's expiration info, adjusts the verdict and emits
@@ -1105,30 +1126,16 @@ where
     C::Output: 'static,
 {
     require_judged_input(contract, contract_criteria, inputs);
-    let recorder = token_recorder.clone();
     ExecutionEngine::run_contract(
         config,
         inputs,
         token_recorder,
         crate::controls::run::current(),
-        |input: &C::Input| {
-            let mut cost = Cost::new();
-            let start = std::time::Instant::now();
-            let output = contract.invoke(input, &mut cost)?;
-            let elapsed = start.elapsed();
-            recorder.record(cost.tokens_recorded());
-            let expected = contract.expected(input);
-            let sample = Sample::new(input, &output)
-                .judged_input(contract.judged_input(input))
-                .expected(expected.as_ref());
-            // A judge's tokens are its own, never the service's.
-            let mut judge_tokens = TokenLedger::new();
-            let results = contract_criteria.evaluate_sample(&sample, &mut judge_tokens)?;
-            Ok(SampleEvaluation { results, elapsed })
-        },
+        &judge_budgets(contract_criteria),
+        |input: &C::Input| sample_contract(contract, contract_criteria, input),
     )
-    .unwrap_or_else(|defect| {
-        panic!("\n\nservice invocation aborted the run: {defect}\n");
+    .unwrap_or_else(|abort| {
+        panic!("\n\n{}\n", abort.describe("run"));
     })
 }
 

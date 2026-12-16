@@ -25,8 +25,12 @@ pub struct CriterionBaselineTally {
     pub criterion_name: String,
     /// Baseline successes the criterion derives from.
     pub successes: u32,
-    /// Baseline trials the criterion derives from.
+    /// Baseline trials the criterion derives from, undecided trials
+    /// included.
     pub trials: u32,
+    /// Baseline trials on which a judge gave no verdict: neither successes
+    /// nor failures.
+    pub undecided: u32,
 }
 
 impl CriterionBaselineTally {
@@ -350,6 +354,7 @@ mod tests {
             criterion_name: name.to_owned(),
             successes,
             trials,
+            undecided: 0,
         }
     }
 

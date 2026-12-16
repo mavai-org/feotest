@@ -189,6 +189,7 @@ mod tests {
             criterion_name: name.to_owned(),
             successes: trials,
             trials,
+            undecided: 0,
         }
     }
 

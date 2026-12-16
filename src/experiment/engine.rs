@@ -1,13 +1,18 @@
 //! The common execution engine for all experiment types and probabilistic tests.
 
+use std::collections::BTreeMap;
+use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
-use crate::controls::{ExecutionConfig, RunBudget, TokenRecorder};
-use crate::criteria::{CriteriaCounts, CriterionSampleResult};
+use crate::controls::{Cost, ExecutionConfig, RunBudget, TokenLedger, TokenRecorder};
+use crate::criteria::{Criteria, CriteriaCounts, CriterionSampleResult, Sample};
+use crate::judging::JudgeDefect;
 use crate::model::{
-    CostSummary, Defect, ExecutionSummary, SampleAggregate, TerminationInfo, TerminationReason,
+    CostSummary, Defect, ExecutionSummary, InvokeError, SampleAggregate, TerminationInfo,
+    TerminationReason, Undelivered,
 };
+use crate::service_contract::ServiceContract;
 
 /// Result of an execution run.
 #[derive(Debug)]
@@ -37,15 +42,147 @@ impl ExecutionResult {
     }
 }
 
-/// One sample's evaluation: every criterion's per-sample result, plus the
-/// wall-clock time the service invocation took (used for latency percentiles
-/// over passing samples).
+/// One sample's evaluation: its results, its invocation's time, its tokens.
+///
+/// The results are every criterion's per-sample result; the time is the
+/// wall-clock time of the service invocation alone, used for latency
+/// percentiles over passing samples; the tokens are the service's and the
+/// judges', kept apart.
 #[derive(Debug, Clone)]
 pub struct SampleEvaluation {
     /// The per-criterion results for this sample, in declaration order.
     pub results: Vec<CriterionSampleResult>,
-    /// How long the service invocation took.
+    /// How long the service invocation took. It never includes the
+    /// evaluation of the criteria, judges included.
     pub elapsed: Duration,
+    /// What the service's invocation recorded: the service's own account.
+    pub service_tokens: TokenLedger,
+    /// What the judges spent on this sample, each under its own name.
+    pub judge_tokens: TokenLedger,
+    /// The service's failed delivery, when nothing usable came back.
+    pub undelivered: Option<Undelivered>,
+}
+
+impl SampleEvaluation {
+    /// A sample's results and the time its invocation took, with no tokens
+    /// spent and the response delivered.
+    #[must_use]
+    pub const fn new(results: Vec<CriterionSampleResult>, elapsed: Duration) -> Self {
+        Self {
+            results,
+            elapsed,
+            service_tokens: TokenLedger::new(),
+            judge_tokens: TokenLedger::new(),
+            undelivered: None,
+        }
+    }
+}
+
+/// What stops a run part-way: the service, or a judge, that cannot be used
+/// as configured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SampleAbort {
+    /// The service's invocation returned a defect, or panicked.
+    Service(Defect),
+    /// A judge cannot be used as configured.
+    Judge(JudgeDefect),
+}
+
+impl SampleAbort {
+    /// The message a stopped run reports, naming the run's kind (`run`,
+    /// `measure experiment`, and so on).
+    #[must_use]
+    pub fn describe(&self, run: &str) -> String {
+        match self {
+            Self::Service(defect) => format!("service invocation aborted the {run}: {defect}"),
+            Self::Judge(defect) => format!("{defect}; the {run} stopped"),
+        }
+    }
+}
+
+impl From<Defect> for SampleAbort {
+    fn from(defect: Defect) -> Self {
+        Self::Service(defect)
+    }
+}
+
+impl From<JudgeDefect> for SampleAbort {
+    fn from(defect: JudgeDefect) -> Self {
+        Self::Judge(defect)
+    }
+}
+
+impl fmt::Display for SampleAbort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.describe("run"))
+    }
+}
+
+impl std::error::Error for SampleAbort {}
+
+/// Takes one sample of a contract: invokes the service, timing the
+/// invocation alone, then evaluates every criterion on what came back.
+///
+/// A failed delivery is a failed sample for every criterion, keyed by its
+/// cause, and no judge is asked.
+///
+/// # Errors
+///
+/// [`SampleAbort::Service`] on the service's defect;
+/// [`SampleAbort::Judge`] on a judge's.
+pub fn sample_contract<C: ServiceContract>(
+    contract: &C,
+    criteria: &Criteria<C::Output>,
+    input: &C::Input,
+) -> Result<SampleEvaluation, SampleAbort>
+where
+    C::Output: 'static,
+{
+    let mut cost = Cost::new(contract.id());
+    let start = Instant::now();
+    let invoked = contract.invoke(input, &mut cost);
+    let elapsed = start.elapsed();
+    let service_tokens = cost.into_ledger();
+    let output = match invoked {
+        Ok(output) => output,
+        Err(InvokeError::Defect(defect)) => return Err(SampleAbort::Service(defect)),
+        Err(InvokeError::Undelivered(undelivered)) => {
+            return Ok(SampleEvaluation {
+                results: criteria.undelivered(&undelivered),
+                elapsed,
+                service_tokens,
+                judge_tokens: TokenLedger::new(),
+                undelivered: Some(undelivered),
+            });
+        }
+    };
+    let expected = contract.expected(input);
+    let sample = Sample::new(input, &output)
+        .judged_input(contract.judged_input(input))
+        .expected(expected.as_ref());
+    let mut judge_tokens = TokenLedger::new();
+    let results = criteria.evaluate_sample(&sample, &mut judge_tokens)?;
+    Ok(SampleEvaluation {
+        results,
+        elapsed,
+        service_tokens,
+        judge_tokens,
+        undelivered: None,
+    })
+}
+
+/// The token budgets the judges of a contract declare, by judge name.
+#[must_use]
+pub fn judge_budgets<O: 'static>(criteria: &Criteria<O>) -> Vec<(String, u64)> {
+    criteria
+        .judges()
+        .iter()
+        .filter_map(|judge| {
+            judge
+                .token_budget()
+                .map(|budget| (judge.name().to_owned(), budget))
+        })
+        .collect()
 }
 
 /// Result of a contract-driven execution run: the per-criterion tallies
@@ -56,6 +193,8 @@ pub struct ContractExecutionResult {
     criteria_counts: CriteriaCounts,
     summary: ExecutionSummary,
     token_recorder: TokenRecorder,
+    ledger: TokenLedger,
+    undelivered: BTreeMap<String, u32>,
 }
 
 impl ContractExecutionResult {
@@ -82,6 +221,19 @@ impl ContractExecutionResult {
     pub const fn token_recorder(&self) -> &TokenRecorder {
         &self.token_recorder
     }
+
+    /// Every token the counted samples spent, one row per caller (the
+    /// service or a judge) and model.
+    #[must_use]
+    pub const fn ledger(&self) -> &TokenLedger {
+        &self.ledger
+    }
+
+    /// The samples the service failed to deliver, by delivery cause.
+    #[must_use]
+    pub const fn undelivered_by_cause(&self) -> &BTreeMap<String, u32> {
+        &self.undelivered
+    }
 }
 
 /// The common execution engine.
@@ -97,19 +249,26 @@ impl ExecutionEngine {
     /// termination are all applied around that closure.
     ///
     /// Each sample is wrapped in [`catch_unwind`]: a caught panic, like an
-    /// explicit `Err(Defect)`, is a defect that **aborts** the run — the engine
-    /// stops and returns `Err(Defect)` rather than counting the sample. (A
-    /// malformed-but-received response is not a defect; the closure returns it
-    /// as a counted criterion failure.)
+    /// explicit `Err(SampleAbort)`, **aborts** the run: the engine stops and
+    /// returns the abort rather than counting the sample. A failed delivery
+    /// and a malformed-but-received response are not aborts: the closure
+    /// returns them as counted criterion failures.
     ///
-    /// A sample counts as a composite success iff **every** criterion passed;
-    /// that composite drives the aggregate success tally, the passing-sample
-    /// latencies, and early termination, while the per-criterion tallies are
-    /// accumulated separately.
+    /// A sample counts as a composite success iff **every** criterion passed,
+    /// and as undecided iff none failed and a judge gave no verdict; that
+    /// composite drives the aggregate tally, the passing-sample latencies, and
+    /// early termination, while the per-criterion tallies are accumulated
+    /// separately.
+    ///
+    /// The service's tokens count against the service's budgets; each judge's
+    /// against its own, from `judge_budgets` (judge name and token budget).
+    /// Before each sample the run stops if any is exhausted, and the
+    /// termination names a judge whose budget ran out.
     ///
     /// # Errors
     ///
-    /// Returns `Err(Defect)` if any sample (warmup or counted) yields a defect.
+    /// Returns the [`SampleAbort`] of any sample (warmup or counted) that
+    /// yields one.
     ///
     /// # Panics
     ///
@@ -119,28 +278,34 @@ impl ExecutionEngine {
         inputs: &[I],
         token_recorder: &TokenRecorder,
         run_budget: Option<&RunBudget>,
+        judge_budgets: &[(String, u64)],
         mut sample: F,
-    ) -> Result<ContractExecutionResult, Defect>
+    ) -> Result<ContractExecutionResult, SampleAbort>
     where
-        F: FnMut(&I) -> Result<SampleEvaluation, Defect>,
+        F: FnMut(&I) -> Result<SampleEvaluation, SampleAbort>,
     {
         assert!(!inputs.is_empty(), "inputs must not be empty");
 
         for i in 0..config.warmup() {
             let input = &inputs[i as usize % inputs.len()];
-            invoke_sample(&mut sample, input)?;
+            let warmup = invoke_sample(&mut sample, input)?;
+            token_recorder.record(warmup.service_tokens.total());
         }
 
         let start = Instant::now();
         let mut aggregate = SampleAggregate::new();
         let mut criteria_counts = CriteriaCounts::new();
-        let mut termination_reason = TerminationReason::Completed;
+        let mut ledger = TokenLedger::new();
+        let mut judge_spend = TokenLedger::new();
+        let mut undelivered: BTreeMap<String, u32> = BTreeMap::new();
+        let mut termination = TerminationInfo::new(TerminationReason::Completed);
 
         for i in 0..config.samples() {
-            if let Some(reason) =
-                check_pre_sample_budgets(config, token_recorder, run_budget, start)
+            if let Some(stop) = check_pre_sample_budgets(config, token_recorder, run_budget, start)
+                .map(TerminationInfo::new)
+                .or_else(|| check_judge_budgets(judge_budgets, &judge_spend))
             {
-                termination_reason = reason;
+                termination = stop;
                 break;
             }
 
@@ -150,13 +315,20 @@ impl ExecutionEngine {
             let input = &inputs[i as usize % inputs.len()];
             let evaluation = invoke_sample(&mut sample, input)?;
 
+            token_recorder.record(evaluation.service_tokens.total());
             record_post_trial_consumption(config, token_recorder, run_budget, tokens_before);
+            ledger.absorb(&evaluation.service_tokens);
+            ledger.absorb(&evaluation.judge_tokens);
+            judge_spend.absorb(&evaluation.judge_tokens);
+            if let Some(failed) = &evaluation.undelivered {
+                *undelivered.entry(failed.cause_label()).or_insert(0) += 1;
+            }
             criteria_counts.record_sample(&evaluation.results);
             record_contract_sample(&mut aggregate, &evaluation, config.max_example_failures());
 
             let remaining = config.samples() - (i + 1);
             if let Some(reason) = check_early_termination(&aggregate, remaining, config) {
-                termination_reason = reason;
+                termination = TerminationInfo::new(reason);
                 break;
             }
         }
@@ -172,7 +344,7 @@ impl ExecutionEngine {
             aggregate.total(),
             aggregate.successes(),
             aggregate.failures(),
-            TerminationInfo::new(termination_reason),
+            termination,
             cost,
         );
 
@@ -181,20 +353,39 @@ impl ExecutionEngine {
             criteria_counts,
             summary,
             token_recorder: token_recorder.clone(),
+            ledger,
+            undelivered,
         })
     }
+}
+
+/// Decides whether the upcoming sample must be skipped because a judge's
+/// token budget is exhausted: the first judge, in declaration order, whose
+/// spend has reached its budget is named as the budget's owner.
+fn check_judge_budgets(
+    judge_budgets: &[(String, u64)],
+    judge_spend: &TokenLedger,
+) -> Option<TerminationInfo> {
+    judge_budgets
+        .iter()
+        .find(|(judge, budget)| judge_spend.total_for(judge) >= *budget)
+        .map(|(judge, _)| {
+            TerminationInfo::new(TerminationReason::TokenBudgetExhausted).with_budget_owner(judge)
+        })
 }
 
 /// Invokes the sample closure once, converting a caught panic into a
 /// [`Defect`] so a panicking service invocation aborts the run cleanly rather
 /// than unwinding through the engine.
-fn invoke_sample<I, F>(sample: &mut F, input: &I) -> Result<SampleEvaluation, Defect>
+fn invoke_sample<I, F>(sample: &mut F, input: &I) -> Result<SampleEvaluation, SampleAbort>
 where
-    F: FnMut(&I) -> Result<SampleEvaluation, Defect>,
+    F: FnMut(&I) -> Result<SampleEvaluation, SampleAbort>,
 {
     match catch_unwind(AssertUnwindSafe(|| sample(input))) {
         Ok(result) => result,
-        Err(panic) => Err(Defect::new(panic_message(panic.as_ref()))),
+        Err(panic) => Err(SampleAbort::Service(Defect::new(panic_message(
+            panic.as_ref(),
+        )))),
     }
 }
 
@@ -211,8 +402,9 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
 }
 
 /// Records one contract sample into the composite aggregate. The sample is a
-/// success iff every criterion passed; otherwise the first failing criterion's
-/// violation is recorded as the representative failure.
+/// failure if any criterion failed, the first failing criterion's violation
+/// recorded as the representative failure; otherwise undecided if any
+/// criterion is; otherwise a success.
 fn record_contract_sample(
     aggregate: &mut SampleAggregate,
     evaluation: &SampleEvaluation,
@@ -223,10 +415,17 @@ fn record_contract_sample(
         .iter()
         .find_map(CriterionSampleResult::reason);
     match first_failure {
-        None => aggregate.record_success(evaluation.elapsed),
         Some(violation) => {
             aggregate.record_failure(violation, evaluation.elapsed, max_example_failures);
         }
+        None if evaluation
+            .results
+            .iter()
+            .any(CriterionSampleResult::undecided) =>
+        {
+            aggregate.record_undecided(evaluation.elapsed);
+        }
+        None => aggregate.record_success(evaluation.elapsed),
     }
 }
 
@@ -336,9 +535,11 @@ fn build_cost_summary(
 /// planned samples:
 ///
 /// - `FailureInevitable` — the threshold is mathematically unreachable
-///   given the failures already recorded.
+///   given the failures already recorded, even with every undecided trial
+///   counted as a pass.
 /// - `SuccessGuaranteed` — the threshold is already met and will remain
-///   met even if every remaining sample fails, subject to the
+///   met even if every remaining sample fails and every undecided trial is
+///   counted as a failure, subject to the
 ///   `min_samples_for_validity` floor so early success does not bypass
 ///   the sample count required for a statistically valid verdict.
 ///
@@ -355,13 +556,16 @@ fn check_early_termination(
     let successes = aggregate.successes();
     let executed = aggregate.total();
 
-    // Failure-inevitable: can the threshold still be reached?
-    if successes + remaining < required {
+    // Failure-inevitable: can the threshold still be reached, with the
+    // undecided trials counted as passes? Both counts must agree before the
+    // run stops early.
+    if successes + aggregate.undecided() + remaining < required {
         return Some(TerminationReason::FailureInevitable);
     }
 
-    // Success-guaranteed: already guaranteed, and enough samples for statistical
-    // validity, and there are still planned samples to skip.
+    // Success-guaranteed: already guaranteed with the undecided trials
+    // counted as failures, and enough samples for statistical validity, and
+    // there are still planned samples to skip.
     if remaining > 0 && successes >= required {
         let floor = config.configured_min_samples_for_validity().unwrap_or(0);
         if executed >= floor {
@@ -380,10 +584,7 @@ mod tests {
     // --- contract-driven path (run_contract) ---
 
     fn eval(results: Vec<CriterionSampleResult>) -> SampleEvaluation {
-        SampleEvaluation {
-            results,
-            elapsed: Duration::from_millis(1),
-        }
+        SampleEvaluation::new(results, Duration::from_millis(1))
     }
 
     #[test]
@@ -396,7 +597,7 @@ mod tests {
         // when both pass.
         let mut i = 0u32;
         let result =
-            ExecutionEngine::run_contract(&config, &inputs, &recorder, None, |_: &String| {
+            ExecutionEngine::run_contract(&config, &inputs, &recorder, None, &[], |_: &String| {
                 let b_passes = i % 2 == 1;
                 i += 1;
                 Ok(eval(vec![
@@ -427,16 +628,19 @@ mod tests {
 
         let mut i = 0u32;
         let result =
-            ExecutionEngine::run_contract(&config, &inputs, &recorder, None, |_: &String| {
+            ExecutionEngine::run_contract(&config, &inputs, &recorder, None, &[], |_: &String| {
                 i += 1;
                 if i == 3 {
-                    Err(Defect::new("connection refused"))
+                    Err(Defect::new("connection refused").into())
                 } else {
                     Ok(eval(vec![CriterionSampleResult::pass("a")]))
                 }
             });
 
-        assert_eq!(result.unwrap_err().message(), "connection refused");
+        assert_eq!(
+            result.unwrap_err(),
+            SampleAbort::Service(Defect::new("connection refused"))
+        );
     }
 
     #[test]
@@ -446,11 +650,14 @@ mod tests {
         let inputs = vec!["x".to_string()];
 
         let result =
-            ExecutionEngine::run_contract(&config, &inputs, &recorder, None, |_: &String| {
+            ExecutionEngine::run_contract(&config, &inputs, &recorder, None, &[], |_: &String| {
                 panic!("kaboom");
             });
 
-        assert_eq!(result.unwrap_err().message(), "kaboom");
+        assert_eq!(
+            result.unwrap_err(),
+            SampleAbort::Service(Defect::new("kaboom"))
+        );
     }
 
     // --- Shared sampling-loop behaviour driven through run_contract ---
@@ -460,7 +667,7 @@ mod tests {
         clippy::unnecessary_wraps,
         reason = "signature must match the sampler fn type run_contract expects"
     )]
-    fn pass_sample(_: &String) -> Result<SampleEvaluation, Defect> {
+    fn pass_sample(_: &String) -> Result<SampleEvaluation, SampleAbort> {
         Ok(eval(vec![CriterionSampleResult::pass("a")]))
     }
 
@@ -469,14 +676,14 @@ mod tests {
         clippy::unnecessary_wraps,
         reason = "signature must match the sampler fn type run_contract expects"
     )]
-    fn fail_sample(_: &String) -> Result<SampleEvaluation, Defect> {
+    fn fail_sample(_: &String) -> Result<SampleEvaluation, SampleAbort> {
         Ok(eval(vec![CriterionSampleResult::fail(
             "a",
             ContractViolation::new("check", "forced"),
         )]))
     }
 
-    fn summary_of(result: Result<ContractExecutionResult, Defect>) -> ExecutionSummary {
+    fn summary_of(result: Result<ContractExecutionResult, SampleAbort>) -> ExecutionSummary {
         result.expect("no defect").summary().clone()
     }
 
@@ -491,6 +698,7 @@ mod tests {
             &inputs,
             &recorder,
             None,
+            &[],
             pass_sample,
         ));
 
@@ -505,11 +713,17 @@ mod tests {
         let inputs = vec!["a".to_string(), "b".to_string(), "c".to_string()];
 
         let mut seen = Vec::new();
-        let _ =
-            ExecutionEngine::run_contract(&config, &inputs, &recorder, None, |input: &String| {
+        let _ = ExecutionEngine::run_contract(
+            &config,
+            &inputs,
+            &recorder,
+            None,
+            &[],
+            |input: &String| {
                 seen.push(input.clone());
                 Ok(eval(vec![CriterionSampleResult::pass("a")]))
-            });
+            },
+        );
 
         assert_eq!(seen, vec!["a", "b", "c", "a", "b", "c"]);
     }
@@ -526,6 +740,7 @@ mod tests {
             &inputs,
             &recorder,
             None,
+            &[],
             |_: &String| {
                 total_calls += 1;
                 Ok(eval(vec![CriterionSampleResult::pass("a")]))
@@ -542,7 +757,7 @@ mod tests {
         let recorder = TokenRecorder::new();
         let inputs = vec!["input".to_string()];
 
-        let _ = ExecutionEngine::run_contract(&config, &inputs, &recorder, None, pass_sample);
+        let _ = ExecutionEngine::run_contract(&config, &inputs, &recorder, None, &[], pass_sample);
 
         assert_eq!(recorder.total(), 500);
     }
@@ -560,6 +775,7 @@ mod tests {
             &inputs,
             &recorder,
             None,
+            &[],
             fail_sample,
         ));
 
@@ -582,6 +798,7 @@ mod tests {
             &inputs,
             &recorder,
             None,
+            &[],
             pass_sample,
         ));
 
@@ -604,6 +821,7 @@ mod tests {
             &inputs,
             &recorder,
             None,
+            &[],
             pass_sample,
         ));
         assert_eq!(passing.samples_executed(), 97);
@@ -616,6 +834,7 @@ mod tests {
             &inputs,
             &recorder,
             None,
+            &[],
             fail_sample,
         ));
         assert_eq!(failing.samples_executed(), 4);
@@ -638,6 +857,7 @@ mod tests {
             &inputs,
             &recorder,
             None,
+            &[],
             pass_sample,
         ));
 
@@ -661,6 +881,7 @@ mod tests {
             &inputs,
             &recorder,
             None,
+            &[],
             fail_sample,
         ));
 
@@ -684,6 +905,7 @@ mod tests {
             &inputs,
             &recorder,
             None,
+            &[],
             pass_sample,
         ));
 
@@ -706,6 +928,7 @@ mod tests {
             &inputs,
             &recorder,
             Some(&run_budget),
+            &[],
             pass_sample,
         ));
 
@@ -726,7 +949,7 @@ mod tests {
         let inputs = vec!["input".to_string()];
 
         let start = Instant::now();
-        let _ = ExecutionEngine::run_contract(&config, &inputs, &recorder, None, pass_sample);
+        let _ = ExecutionEngine::run_contract(&config, &inputs, &recorder, None, &[], pass_sample);
         let elapsed = start.elapsed();
 
         assert!(
@@ -740,7 +963,7 @@ mod tests {
     fn panics_on_empty_inputs() {
         let config = ExecutionConfig::new(10);
         let recorder = TokenRecorder::new();
-        let _ = ExecutionEngine::run_contract(&config, &[], &recorder, None, pass_sample);
+        let _ = ExecutionEngine::run_contract(&config, &[], &recorder, None, &[], pass_sample);
     }
 
     // --- Isolated coverage for the private sampling-loop helpers ---
@@ -913,5 +1136,212 @@ mod tests {
             assert_eq!(snapshot.tokens_consumed(), 250);
             assert_eq!(snapshot.token_budget(), Some(1_000));
         }
+    }
+
+    // --- judged samples ---
+
+    use std::sync::Arc;
+    use std::thread;
+
+    use crate::controls::Usage;
+    use crate::criteria::{Criterion, JudgeCheck, JudgeCheckOutcome};
+    use crate::judging::{Judge, JudgeFailure, JudgeRequest, Judged, Judgement};
+    use crate::model::DeliveryCause;
+
+    /// A sample a judge left undecided.
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "signature must match the sampler fn type run_contract expects"
+    )]
+    fn undecided_sample(_: &String) -> Result<SampleEvaluation, SampleAbort> {
+        let check = JudgeCheck::new(
+            "judge".to_owned(),
+            "fingerprint".to_owned(),
+            JudgeCheckOutcome::Undelivered(Undelivered::delivery(
+                DeliveryCause::ServerError,
+                "busy",
+            )),
+            1,
+        );
+        Ok(eval(vec![CriterionSampleResult::of(
+            "a".to_owned(),
+            Vec::new(),
+            vec![check],
+        )]))
+    }
+
+    #[test]
+    fn undecided_samples_are_neither_successes_nor_failures() {
+        let config = ExecutionConfig::new(4);
+        let recorder = TokenRecorder::new();
+        let inputs = vec!["input".to_string()];
+        let result =
+            ExecutionEngine::run_contract(&config, &inputs, &recorder, None, &[], undecided_sample)
+                .expect("no abort");
+        assert_eq!(result.aggregate().undecided(), 4);
+        assert_eq!(result.summary().samples_executed(), 4);
+        assert_eq!(result.summary().successes(), 0);
+        assert_eq!(result.summary().failures(), 0);
+    }
+
+    #[test]
+    fn failure_is_inevitable_only_with_undecided_samples_counted_as_passes() {
+        // 10 samples at 0.5 require 5 successes. Counted as fails, six
+        // undecided samples would make failure inevitable; counted as
+        // passes, nothing can, so the run goes on to the end.
+        let config = ExecutionConfig::new(10).min_pass_rate(0.5);
+        let recorder = TokenRecorder::new();
+        let inputs = vec!["input".to_string()];
+        let summary = summary_of(ExecutionEngine::run_contract(
+            &config,
+            &inputs,
+            &recorder,
+            None,
+            &[],
+            undecided_sample,
+        ));
+        assert_eq!(summary.samples_executed(), 10);
+        assert_eq!(
+            summary.termination().reason(),
+            &TerminationReason::Completed
+        );
+    }
+
+    /// A judge that takes its time and spends tokens of its own.
+    struct SlowJudge {
+        pause: Duration,
+        budget: Option<u64>,
+    }
+
+    impl Judge for SlowJudge {
+        fn name(&self) -> &'static str {
+            "slow"
+        }
+
+        fn fingerprint(&self) -> &'static str {
+            "slow-1"
+        }
+
+        fn token_budget(&self) -> Option<u64> {
+            self.budget
+        }
+
+        fn judge(
+            &self,
+            _request: &JudgeRequest,
+            tokens: &mut TokenLedger,
+        ) -> Result<Judged, JudgeFailure> {
+            thread::sleep(self.pause);
+            tokens.record("slow", Usage::of("anthropic", "haiku", 8, 2));
+            Ok(Judgement::pass().into())
+        }
+    }
+
+    /// A service that answers at once and spends tokens.
+    struct Echo {
+        judge: Arc<dyn Judge>,
+    }
+
+    impl ServiceContract for Echo {
+        type Input = String;
+        type Output = String;
+
+        fn id(&self) -> &'static str {
+            "echo"
+        }
+
+        fn invoke(&self, input: &String, cost: &mut Cost) -> Result<String, InvokeError> {
+            cost.record(Usage::of("openai", "small", 3, 1));
+            Ok(input.clone())
+        }
+
+        fn judged_input(&self, input: &String) -> Option<String> {
+            Some(input.clone())
+        }
+
+        fn criteria(&self) -> Criteria<String> {
+            Criteria::of([Criterion::meeting()
+                .pass_rate(0.5)
+                .name("judged")
+                .judged_by(Arc::clone(&self.judge))
+                .build()])
+        }
+    }
+
+    #[test]
+    fn a_judge_s_time_is_outside_the_service_s_recorded_duration() {
+        let pause = Duration::from_millis(50);
+        let contract = Echo {
+            judge: Arc::new(SlowJudge {
+                pause,
+                budget: None,
+            }),
+        };
+        let started = Instant::now();
+        let evaluation =
+            sample_contract(&contract, &contract.criteria(), &"q".to_owned()).expect("no abort");
+        assert!(started.elapsed() >= pause, "the judge was asked");
+        assert!(
+            evaluation.elapsed < pause,
+            "the service's duration {:?} includes the judge's {pause:?}",
+            evaluation.elapsed
+        );
+    }
+
+    #[test]
+    fn the_service_s_tokens_and_the_judge_s_are_kept_apart() {
+        let contract = Echo {
+            judge: Arc::new(SlowJudge {
+                pause: Duration::ZERO,
+                budget: None,
+            }),
+        };
+        let criteria = contract.criteria();
+        let recorder = TokenRecorder::new();
+        let inputs = vec!["q".to_owned()];
+        let result = ExecutionEngine::run_contract(
+            &ExecutionConfig::new(3),
+            &inputs,
+            &recorder,
+            None,
+            &judge_budgets(&criteria),
+            |input: &String| sample_contract(&contract, &criteria, input),
+        )
+        .expect("no abort");
+        // The service's account, and its budget, never see the judge.
+        assert_eq!(recorder.total(), 12);
+        assert_eq!(result.summary().cost().total_tokens(), 12);
+        assert_eq!(result.ledger().total_for("echo"), 12);
+        assert_eq!(result.ledger().total_for("slow"), 30);
+        assert_eq!(result.ledger().rows().len(), 2);
+    }
+
+    #[test]
+    fn a_judge_whose_budget_is_spent_stops_the_run_and_is_named() {
+        let contract = Echo {
+            judge: Arc::new(SlowJudge {
+                pause: Duration::ZERO,
+                budget: Some(25),
+            }),
+        };
+        let criteria = contract.criteria();
+        let inputs = vec!["q".to_owned()];
+        let result = ExecutionEngine::run_contract(
+            &ExecutionConfig::new(10).with_token_budget(1_000),
+            &inputs,
+            &TokenRecorder::new(),
+            None,
+            &judge_budgets(&criteria),
+            |input: &String| sample_contract(&contract, &criteria, input),
+        )
+        .expect("no abort");
+        // 10 judge tokens a sample: 30 spent after three, which reaches 25.
+        let termination = result.summary().termination();
+        assert_eq!(result.summary().samples_executed(), 3);
+        assert_eq!(
+            termination.reason(),
+            &TerminationReason::TokenBudgetExhausted
+        );
+        assert_eq!(termination.budget_owner(), Some("slow"));
     }
 }

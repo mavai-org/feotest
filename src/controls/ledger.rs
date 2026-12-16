@@ -182,10 +182,11 @@ impl TokenLedger {
     /// # Panics
     ///
     /// Panics if `caller` is empty.
-    pub fn record(&mut self, caller: &str, usage: &Usage) {
+    pub fn record(&mut self, caller: &str, usage: Usage) {
         assert!(!caller.is_empty(), "a ledger entry needs a caller name");
-        let row = self.row_for(caller, usage.model());
-        match usage.counts {
+        let Usage { model, counts } = usage;
+        let row = self.row_for(caller, model.as_ref());
+        match counts {
             Counts::Split { input, output } => {
                 row.input += input;
                 row.output += output;
@@ -214,6 +215,16 @@ impl TokenLedger {
     #[must_use]
     pub fn total(&self) -> u64 {
         self.rows.iter().map(LedgerRow::total).sum()
+    }
+
+    /// Adds every row of `other` to this ledger, row by row.
+    pub fn absorb(&mut self, other: &Self) {
+        for row in &other.rows {
+            let into = self.row_for(&row.caller, row.model.as_ref());
+            into.input += row.input;
+            into.output += row.output;
+            into.unsplit += row.unsplit;
+        }
     }
 
     fn row_for(&mut self, caller: &str, model: Option<&ModelName>) -> &mut LedgerRow {
@@ -271,8 +282,8 @@ mod tests {
     #[test]
     fn calls_of_one_caller_to_one_model_share_a_row() {
         let mut ledger = TokenLedger::new();
-        ledger.record("safe-advice", &Usage::of("anthropic", "haiku", 10, 2));
-        ledger.record("safe-advice", &Usage::of("anthropic", "haiku", 5, 1));
+        ledger.record("safe-advice", Usage::of("anthropic", "haiku", 10, 2));
+        ledger.record("safe-advice", Usage::of("anthropic", "haiku", 5, 1));
         assert_eq!(ledger.rows().len(), 1);
         assert_eq!(ledger.rows()[0].input(), 15);
         assert_eq!(ledger.rows()[0].output(), 3);
@@ -281,10 +292,10 @@ mod tests {
     #[test]
     fn callers_and_models_are_kept_apart() {
         let mut ledger = TokenLedger::new();
-        ledger.record("service", &Usage::of("anthropic", "haiku", 10, 2));
-        ledger.record("judge", &Usage::of("anthropic", "haiku", 4, 1));
-        ledger.record("judge", &Usage::of("openai", "small", 3, 3));
-        ledger.record("service", &Usage::unsplit(9));
+        ledger.record("service", Usage::of("anthropic", "haiku", 10, 2));
+        ledger.record("judge", Usage::of("anthropic", "haiku", 4, 1));
+        ledger.record("judge", Usage::of("openai", "small", 3, 3));
+        ledger.record("service", Usage::unsplit(9));
         assert_eq!(ledger.rows().len(), 4);
         assert_eq!(ledger.total_for("service"), 21);
         assert_eq!(ledger.total_for("judge"), 11);
@@ -292,8 +303,21 @@ mod tests {
     }
 
     #[test]
+    fn absorbing_a_ledger_adds_row_to_matching_row() {
+        let mut run = TokenLedger::new();
+        run.record("service", Usage::of("anthropic", "haiku", 10, 2));
+        let mut sample = TokenLedger::new();
+        sample.record("service", Usage::of("anthropic", "haiku", 5, 1));
+        sample.record("judge", Usage::unsplit(7));
+        run.absorb(&sample);
+        assert_eq!(run.rows().len(), 2);
+        assert_eq!(run.rows()[0].input(), 15);
+        assert_eq!(run.total_for("judge"), 7);
+    }
+
+    #[test]
     #[should_panic(expected = "needs a caller name")]
     fn an_entry_without_a_caller_is_refused() {
-        TokenLedger::new().record("", &Usage::unsplit(1));
+        TokenLedger::new().record("", Usage::unsplit(1));
     }
 }

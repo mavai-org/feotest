@@ -76,9 +76,25 @@ pub struct CriterionRow {
         serialize_with = "serialize_failure_distribution"
     )]
     failure_distribution: Vec<(String, u32)>,
+    #[serde(skip_serializing_if = "is_zero")]
+    undecided: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cause: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     statistical_analysis: Option<StatisticalAnalysis>,
     verdict: Verdict,
+}
+
+/// The cause of an INCONCLUSIVE row whose rule gave different results with
+/// the undecided trials counted as fails and as passes.
+pub const DECIDED_BY_JUDGE_FAILURES: &str = "decided-by-judge-failures";
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+const fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Serialises a failure distribution (check name → count) as a JSON object.
@@ -95,7 +111,9 @@ fn serialize_failure_distribution<S: serde::Serializer>(
 
 impl CriterionRow {
     /// Builds a criterion row. The pass rate is derived from the tally
-    /// (`pass / (pass + fail)`, or `0.0` when no trials were counted).
+    /// (`pass / (pass + fail)`, or `0.0` when no trials were counted;
+    /// [`with_undecided`](Self::with_undecided) adds undecided trials to the
+    /// denominator).
     #[must_use]
     pub fn new(
         name: impl Into<String>,
@@ -118,9 +136,28 @@ impl CriterionRow {
             fail,
             pass_rate,
             failure_distribution,
+            undecided: 0,
+            cause: None,
             statistical_analysis,
             verdict,
         }
+    }
+
+    /// The same row with the trials a judge left undecided, never counted
+    /// among the failures; `decided_by_judge_failures` when the row is
+    /// INCONCLUSIVE because its rule gave different results with them
+    /// counted as fails and as passes.
+    #[must_use]
+    pub fn with_undecided(mut self, undecided: u32, decided_by_judge_failures: bool) -> Self {
+        self.undecided = undecided;
+        let total = self.total();
+        self.pass_rate = if total > 0 {
+            f64::from(self.pass) / f64::from(total)
+        } else {
+            0.0
+        };
+        self.cause = decided_by_judge_failures.then_some(DECIDED_BY_JUDGE_FAILURES);
+        self
     }
 
     /// Convenience for the conventional single criterion of a non-decomposed
@@ -176,10 +213,23 @@ impl CriterionRow {
         self.fail
     }
 
-    /// The denominator: every in-scope trial (`pass + fail`).
+    /// Trials on which a judge gave no verdict.
+    #[must_use]
+    pub const fn undecided(&self) -> u32 {
+        self.undecided
+    }
+
+    /// Why an INCONCLUSIVE row is inconclusive, when the undecided trials
+    /// made it so: [`DECIDED_BY_JUDGE_FAILURES`].
+    #[must_use]
+    pub const fn cause(&self) -> Option<&'static str> {
+        self.cause
+    }
+
+    /// The denominator: every in-scope trial (`pass + fail + undecided`).
     #[must_use]
     pub const fn total(&self) -> u32 {
-        self.pass + self.fail
+        self.pass + self.fail + self.undecided
     }
 
     /// The observed pass rate.

@@ -21,9 +21,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::controls::{Cost, ExecutionConfig, TokenLedger, TokenRecorder};
-use crate::criteria::Sample;
-use crate::experiment::engine::{ContractExecutionResult, ExecutionEngine, SampleEvaluation};
+use crate::controls::{ExecutionConfig, TokenRecorder};
+use crate::experiment::engine::{
+    ContractExecutionResult, ExecutionEngine, judge_budgets, sample_contract,
+};
 use crate::service_contract::{ServiceContract, require_judged_input};
 use crate::spec::optimization::{OptimizationSpec, OptimizeSpecWriter};
 use crate::spec::projection::{SampleProjection, build_projection};
@@ -208,7 +209,7 @@ impl<F> IterationRecord<F> {
 /// };
 /// use feotest::controls::Cost;
 /// use feotest::criteria::{Criteria, Criterion};
-/// use feotest::model::Defect;
+/// use feotest::model::{Defect, InvokeError};
 /// use feotest::service_contract::ServiceContract;
 /// use serde::Serialize;
 ///
@@ -222,7 +223,7 @@ impl<F> IterationRecord<F> {
 ///     type Input = String;
 ///     type Output = String;
 ///     fn id(&self) -> &str { "my-service" }
-///     fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+///     fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
 ///         Ok(input.clone())
 ///     }
 ///     fn criteria(&self) -> Criteria<String> {
@@ -314,38 +315,27 @@ where
             let mut projections = Vec::new();
             let mut sample_idx: u32 = 0;
 
-            let result = {
-                let cost_recorder = recorder.clone();
-                let criteria = &criteria;
-                let service_contract = &service_contract;
-                let projections = &mut projections;
-                ExecutionEngine::run_contract(
-                    &config,
-                    self.inputs,
-                    &recorder,
-                    crate::controls::run::current(),
-                    |input: &T::Input| {
-                        let mut cost = Cost::new();
-                        let start = std::time::Instant::now();
-                        let output = service_contract.invoke(input, &mut cost)?;
-                        let elapsed = start.elapsed();
-                        cost_recorder.record(cost.tokens_recorded());
-                        let expected = service_contract.expected(input);
-                        let sample = Sample::new(input, &output)
-                            .judged_input(service_contract.judged_input(input))
-                            .expected(expected.as_ref());
-                        // A judge's tokens are its own, never the service's.
-                        let mut judge_tokens = TokenLedger::new();
-                        let results = criteria.evaluate_sample(&sample, &mut judge_tokens)?;
-                        projections.push(build_projection(sample_idx, "", &results, elapsed));
-                        sample_idx += 1;
-                        Ok(SampleEvaluation { results, elapsed })
-                    },
-                )
-                .unwrap_or_else(|defect| {
-                    panic!("\n\nservice invocation aborted the optimize experiment: {defect}\n");
-                })
-            };
+            let result = ExecutionEngine::run_contract(
+                &config,
+                self.inputs,
+                &recorder,
+                crate::controls::run::current(),
+                &judge_budgets(&criteria),
+                |input: &T::Input| {
+                    let evaluation = sample_contract(&service_contract, &criteria, input)?;
+                    projections.push(build_projection(
+                        sample_idx,
+                        "",
+                        &evaluation.results,
+                        evaluation.elapsed,
+                    ));
+                    sample_idx += 1;
+                    Ok(evaluation)
+                },
+            )
+            .unwrap_or_else(|abort| {
+                panic!("\n\n{}\n", abort.describe("optimize experiment"));
+            });
 
             let score = self.scorer.score(&result);
 
@@ -760,6 +750,7 @@ impl<F: fmt::Display> fmt::Display for OptimizeResult<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controls::Cost;
 
     #[derive(Clone, Serialize)]
     struct Temp(f64);
@@ -784,7 +775,11 @@ mod tests {
             "mock"
         }
 
-        fn invoke(&self, _input: &String, _cost: &mut Cost) -> Result<bool, crate::model::Defect> {
+        fn invoke(
+            &self,
+            _input: &String,
+            _cost: &mut Cost,
+        ) -> Result<bool, crate::model::InvokeError> {
             Ok(self.temperature < 0.7)
         }
 

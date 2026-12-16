@@ -192,7 +192,7 @@ impl ServiceContract for ScriptedContract {
         &self,
         input: &String,
         _cost: &mut feotest::controls::Cost,
-    ) -> Result<String, feotest::model::Defect> {
+    ) -> Result<String, feotest::model::InvokeError> {
         Ok(input.clone())
     }
 
@@ -532,7 +532,7 @@ impl ServiceContract for ZeroFailuresContract {
         &self,
         input: &String,
         _cost: &mut feotest::controls::Cost,
-    ) -> Result<String, feotest::model::Defect> {
+    ) -> Result<String, feotest::model::InvokeError> {
         Ok(input.clone())
     }
 

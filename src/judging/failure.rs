@@ -2,133 +2,8 @@
 
 use std::fmt;
 
-use crate::model::Defect;
-
-/// Why a request delivered nothing usable: the family's delivery causes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DeliveryCause {
-    /// No connection could be made, or it broke before an answer arrived.
-    Unreachable,
-    /// This framework's own deadline elapsed before an answer arrived.
-    ClientDeadline,
-    /// The peer stated that it timed out (an HTTP 504).
-    PeerTimeout,
-    /// The peer answered that it is failing (an HTTP 5xx other than 504).
-    ServerError,
-    /// An answer arrived that cannot be used.
-    UnusableResponse,
-    /// The peer refused the request for arriving too soon (an HTTP 429).
-    RateLimited,
-}
-
-impl DeliveryCause {
-    /// The cause as run records spell it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Unreachable => "unreachable",
-            Self::ClientDeadline => "client-deadline",
-            Self::PeerTimeout => "peer-timeout",
-            Self::ServerError => "server-error",
-            Self::UnusableResponse => "unusable-response",
-            Self::RateLimited => "rate-limited",
-        }
-    }
-}
-
-impl fmt::Display for DeliveryCause {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// A request that delivered nothing usable.
-///
-/// Either a failed delivery, with its [`DeliveryCause`], or a request the
-/// provider rejected, which has an HTTP status and no delivery cause.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Undelivered {
-    cause: Option<DeliveryCause>,
-    status: Option<u16>,
-    message: String,
-    attempts: u32,
-}
-
-impl Undelivered {
-    /// A failed delivery, after one attempt.
-    #[must_use]
-    pub fn delivery(cause: DeliveryCause, message: impl Into<String>) -> Self {
-        Self {
-            cause: Some(cause),
-            status: None,
-            message: message.into(),
-            attempts: 1,
-        }
-    }
-
-    /// A request the provider rejected with an HTTP status, after one
-    /// attempt.
-    #[must_use]
-    pub fn rejected(status: u16, message: impl Into<String>) -> Self {
-        Self {
-            cause: None,
-            status: Some(status),
-            message: message.into(),
-            attempts: 1,
-        }
-    }
-
-    /// The same failure, with the HTTP status the provider answered.
-    #[must_use]
-    pub const fn with_status(mut self, status: u16) -> Self {
-        self.status = Some(status);
-        self
-    }
-
-    /// The same failure, after the given number of attempts.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `attempts` is zero.
-    #[must_use]
-    pub fn after_attempts(mut self, attempts: u32) -> Self {
-        assert!(attempts > 0, "a request takes at least one attempt");
-        self.attempts = attempts;
-        self
-    }
-
-    /// The delivery cause; `None` for a rejected request.
-    #[must_use]
-    pub const fn cause(&self) -> Option<DeliveryCause> {
-        self.cause
-    }
-
-    /// The HTTP status of the last failed attempt, where there was one.
-    #[must_use]
-    pub const fn status(&self) -> Option<u16> {
-        self.status
-    }
-
-    /// What went wrong, for a reader.
-    #[must_use]
-    pub fn message(&self) -> &str {
-        &self.message
-    }
-
-    /// The attempts made.
-    #[must_use]
-    pub const fn attempts(&self) -> u32 {
-        self.attempts
-    }
-}
-
-impl fmt::Display for Undelivered {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for Undelivered {}
+use crate::model::{Defect, InvokeError};
+pub use crate::model::{DeliveryCause, Undelivered};
 
 /// Why a judge gave no judgement.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +37,61 @@ impl fmt::Display for JudgeFailure {
 }
 
 impl std::error::Error for JudgeFailure {}
+
+/// A judge that cannot be used as configured, named: what stops a run
+/// whose criteria name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JudgeDefect {
+    judge: String,
+    defect: Defect,
+}
+
+impl JudgeDefect {
+    /// The defect of the judge named `judge`.
+    #[must_use]
+    pub fn new(judge: impl Into<String>, defect: Defect) -> Self {
+        Self {
+            judge: judge.into(),
+            defect,
+        }
+    }
+
+    /// The judge's name.
+    #[must_use]
+    pub fn judge(&self) -> &str {
+        &self.judge
+    }
+
+    /// What the judge reported.
+    #[must_use]
+    pub const fn defect(&self) -> &Defect {
+        &self.defect
+    }
+}
+
+impl fmt::Display for JudgeDefect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "judge '{}' cannot be used as configured: {}",
+            self.judge, self.defect
+        )
+    }
+}
+
+impl std::error::Error for JudgeDefect {}
+
+/// A judge called from a service's `invoke`, as when the judge is the
+/// service under test: no judgement is a failed sample, and a judge that
+/// cannot be used stops the run.
+impl From<JudgeFailure> for InvokeError {
+    fn from(failure: JudgeFailure) -> Self {
+        match failure {
+            JudgeFailure::Undelivered(undelivered) => Self::Undelivered(undelivered),
+            JudgeFailure::Defect(defect) => Self::Defect(defect),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -216,6 +146,15 @@ mod tests {
     #[should_panic(expected = "at least one attempt")]
     fn zero_attempts_are_refused() {
         let _ = Undelivered::rejected(400, "x").after_attempts(0);
+    }
+
+    #[test]
+    fn a_judge_failure_converts_to_the_invoke_error_of_its_kind() {
+        let undelivered: InvokeError =
+            JudgeFailure::from(Undelivered::delivery(DeliveryCause::RateLimited, "x")).into();
+        assert!(matches!(undelivered, InvokeError::Undelivered(_)));
+        let defect: InvokeError = JudgeFailure::from(Defect::new("bad key")).into();
+        assert!(matches!(defect, InvokeError::Defect(_)));
     }
 
     #[test]

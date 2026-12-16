@@ -58,7 +58,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
                     &self,
                     input: &String,
                     _cost: &mut feotest::controls::Cost,
-                ) -> ::core::result::Result<String, feotest::model::Defect> {
+                ) -> ::core::result::Result<String, feotest::model::InvokeError> {
                     ::core::result::Result::Ok(input.clone())
                 }
 

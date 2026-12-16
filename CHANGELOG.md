@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- **`ServiceContract::invoke` returns `Result<Self::Output, InvokeError>`**
+  instead of `Result<Self::Output, Defect>`. `InvokeError::Undelivered`
+  carries a delivery cause (`unreachable`, `client-deadline`,
+  `peer-timeout`, `server-error`, `unusable-response`, `rate-limited`) or a
+  rejection's status, and is a failed sample for every criterion, keyed
+  `undelivered: <cause>`, while the run goes on; `InvokeError::Defect`
+  aborts the run as `Defect` did. Every contract changes its signature
+  line; `?` on a `Defect` still works, and an explicit
+  `Err(Defect::new(..))` becomes `Err(Defect::new(..).into())`. A service
+  answering 429 is therefore a failed sample with the cause `rate-limited`,
+  not an abort. `Undelivered` and `DeliveryCause` move to `feotest::model`
+  (still re-exported from `feotest::judging`).
+- **`Cost::record(Usage)` replaces `Cost::record_tokens(u64)`.** A
+  language-model call records `Usage::of(provider, model, input, output)`;
+  a service that is not a language model records `Usage::unsplit(total)`.
+  `Cost::new` takes the caller's name. A run keeps every call in one
+  `TokenLedger`, a row per caller (the service or a judge) and model, read
+  from `ContractExecutionResult::ledger()`; budgets compare against the
+  caller's total, as before.
+- `ExecutionEngine::run_contract` takes the judges' token budgets, and its
+  sample closure returns `Result<SampleEvaluation, SampleAbort>`;
+  `SampleEvaluation` gains the sample's service and judge tokens and its
+  failed delivery, with `SampleEvaluation::new(results, elapsed)` for the
+  common case.
+
+### Added
+
+- **Undecided trials are decided both ways.** A trial on which a judge gave
+  no verdict, and no check failed, is undecided: never a pass and never a
+  failure. A criterion's rule is applied with its undecided trials counted
+  as fails and as passes (a baseline-derived criterion at the two extremes
+  over the baseline's undecided trials and the test's); if the two agree
+  that is the verdict, otherwise the row is INCONCLUSIVE with the cause
+  `decided-by-judge-failures`. `CriterionRow` gains `undecided()` and
+  `cause()`, and its total counts undecided trials. Early termination
+  waits for both counts to agree. `measure` records undecided trials in
+  the baseline beside successes and failures, whole-contract and per
+  criterion.
+- **A judge's tokens are its own.** They never count against the service's
+  budgets or appear in its token figures. A judge may declare a token
+  budget (`Judge::token_budget`, set on a language-model judge with
+  `token_budget`); before each sample the run stops if one is spent, the
+  termination names the judge (`TerminationInfo::budget_owner`), and the
+  verdict is INCONCLUSIVE with the warning `JUDGE_BUDGET_EXHAUSTED`.
+- **A judge that cannot be used stops the run naming the judge**
+  (`JudgeDefect`): "judge '<name>' cannot be used as configured: <error>;
+  the run stopped".
+- A service's recorded duration is its invocation alone: a judge's time is
+  never in it.
+
 ### Changed
 
 - **Verdict XML moves to schema 1.11**, and a zero-failures criterion is

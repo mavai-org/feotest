@@ -56,8 +56,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::controls::TokenLedger;
-use crate::judging::Judge;
-use crate::model::Defect;
+use crate::judging::{Judge, JudgeDefect};
+use crate::model::{ContractViolation, Undelivered};
 
 /// The criteria of a contract: a non-empty, name-unique set of criteria
 /// evaluated independently on every sample.
@@ -112,7 +112,7 @@ impl<O: 'static> Criteria<O> {
     ///
     /// # Errors
     ///
-    /// Returns the [`Defect`] of a judge that cannot be used as configured;
+    /// Returns the [`JudgeDefect`] of a judge that cannot be used as configured;
     /// the run stops.
     ///
     /// # Panics
@@ -122,10 +122,35 @@ impl<O: 'static> Criteria<O> {
         &self,
         sample: &Sample<'_, O>,
         tokens: &mut TokenLedger,
-    ) -> Result<Vec<CriterionSampleResult>, Defect> {
+    ) -> Result<Vec<CriterionSampleResult>, JudgeDefect> {
         self.criteria
             .iter()
             .map(|criterion| criterion.evaluate_sample(sample, tokens))
+            .collect()
+    }
+
+    /// Every criterion's result on a sample whose service delivered
+    /// nothing usable: a failure keyed by the delivery cause, with no judge
+    /// asked.
+    pub(crate) fn undelivered(&self, undelivered: &Undelivered) -> Vec<CriterionSampleResult> {
+        let violation = ContractViolation::new(
+            format!("undelivered: {}", undelivered.cause_label()),
+            undelivered.message(),
+        );
+        self.criteria
+            .iter()
+            .map(|criterion| {
+                let skipped = criterion
+                    .judges()
+                    .iter()
+                    .map(|judge| checks::skipped(judge.as_ref()))
+                    .collect();
+                CriterionSampleResult::of(
+                    criterion.name().to_owned(),
+                    vec![violation.clone()],
+                    skipped,
+                )
+            })
             .collect()
     }
 

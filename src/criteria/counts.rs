@@ -47,11 +47,10 @@ impl JudgeCounts {
             JudgeCheckOutcome::Judged(Judgement::Fail { .. }) => self.fail += 1,
             JudgeCheckOutcome::Judged(Judgement::CannotJudge { .. }) => self.cannot_judge += 1,
             JudgeCheckOutcome::Undelivered(undelivered) => {
-                let cause = undelivered.cause().map_or_else(
-                    || format!("status {}", undelivered.status().unwrap_or_default()),
-                    |cause| cause.as_str().to_owned(),
-                );
-                *self.undelivered.entry(cause).or_insert(0) += 1;
+                *self
+                    .undelivered
+                    .entry(undelivered.cause_label())
+                    .or_insert(0) += 1;
             }
             JudgeCheckOutcome::Skipped => self.skipped += 1,
         }

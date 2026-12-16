@@ -251,6 +251,7 @@ mod tests {
                 },
                 successes: 95,
                 failures: 5,
+                undecided: 0,
                 failure_distribution: None,
                 latency_distribution: None,
                 per_criterion: None,

@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use crate::controls::TokenLedger;
 use crate::criteria::result::CriterionSampleResult;
-use crate::judging::Judge;
-use crate::model::Defect;
+use crate::judging::{Judge, JudgeDefect};
 
 /// What a check may read beyond the value it checks: the sample's input, how
 /// that input reads to a judge, and the ledger a judge records its tokens in.
@@ -22,7 +21,9 @@ pub struct Reach<'a> {
 /// collapsed into this closure at build time, so the criterion's whole
 /// behaviour lives behind one type.
 pub type Evaluate<O> = Box<
-    dyn Fn(&O, Option<&O>, &mut Reach<'_>) -> Result<CriterionSampleResult, Defect> + Send + Sync,
+    dyn Fn(&O, Option<&O>, &mut Reach<'_>) -> Result<CriterionSampleResult, JudgeDefect>
+        + Send
+        + Sync,
 >;
 
 /// The target a criterion is judged against.
@@ -217,7 +218,7 @@ impl<O> Criterion<O> {
     ///
     /// # Errors
     ///
-    /// Returns the [`Defect`] of a judge that cannot be used as configured:
+    /// Returns the [`JudgeDefect`] of a judge that cannot be used as configured:
     /// the run stops.
     ///
     /// # Panics
@@ -229,7 +230,7 @@ impl<O> Criterion<O> {
         &self,
         sample: &Sample<'_, O>,
         tokens: &mut TokenLedger,
-    ) -> Result<CriterionSampleResult, Defect> {
+    ) -> Result<CriterionSampleResult, JudgeDefect> {
         let mut reach = sample.reach(tokens);
         (self.evaluate)(sample.output, sample.expected_value(), &mut reach)
     }

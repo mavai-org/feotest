@@ -65,6 +65,14 @@ pub struct BaselineSpec {
     pub content_fingerprint: Option<String>,
 }
 
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+const fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 /// Execution details within a baseline spec.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,6 +110,11 @@ pub struct StatisticsBlock {
 
     /// Raw failure count.
     pub failures: u32,
+
+    /// Trials no criterion failed and on which a judge gave no verdict:
+    /// neither successes nor failures. Absent means 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub undecided: u32,
 
     /// Distribution of failures by postcondition check name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +157,11 @@ pub struct CriterionStatistics {
 
     /// Raw failure count for this criterion.
     pub failures: u32,
+
+    /// Trials of this criterion on which a judge gave no verdict, never
+    /// counted among the failures. Absent means 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub undecided: u32,
 
     /// Distribution of this criterion's failures by postcondition check name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -455,6 +473,7 @@ mod tests {
                 },
                 successes: 777,
                 failures: 223,
+                undecided: 0,
                 failure_distribution: None,
                 latency_distribution: None,
                 per_criterion: None,
@@ -489,6 +508,7 @@ mod tests {
                 },
                 successes: 950,
                 failures: 50,
+                undecided: 0,
                 failure_distribution: None,
                 normative_judgement: None,
             },
@@ -519,6 +539,7 @@ mod tests {
                 },
                 successes: 983,
                 failures: 17,
+                undecided: 0,
                 failure_distribution: None,
                 normative_judgement: Some(NormativeJudgementBlock {
                     state: NormativeJudgementState::Failed,

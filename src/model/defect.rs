@@ -2,16 +2,20 @@
 
 use std::fmt;
 
-/// A defect: no response could be obtained from the service at all.
+/// A defect: the service, or a judge, cannot be used as configured.
 ///
-/// A service invocation returns `Err(Defect)` only when *no* response is
-/// obtainable — a transport failure, or a panic-class fault caught during the
-/// call. A defect aborts the run, subject to the configured exception policy.
+/// A service invocation returns it, as
+/// [`InvokeError::Defect`](crate::model::InvokeError::Defect), when no call
+/// could succeed (bad credentials, no such endpoint); a panic caught during
+/// the call is one too. A defect aborts the run, subject to the configured
+/// exception policy.
 ///
-/// A malformed-but-received response is **not** a defect: it is returned as the
-/// raw output and judged (and parsed) by a criterion, where a parse failure is
-/// a counted contract failure rather than an abort. The deciding question is
-/// whether a response came back at all.
+/// A failed delivery that a later call might not repeat (a 429, a 5xx, a
+/// timeout) is **not** a defect: it is an
+/// [`Undelivered`](crate::model::Undelivered), a counted failed sample. Nor
+/// is a malformed-but-received response: it is returned as the raw output
+/// and judged (and parsed) by a criterion, where a parse failure is a
+/// counted contract failure rather than an abort.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Defect {
     message: String,

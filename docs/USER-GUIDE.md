@@ -64,7 +64,7 @@ A service contract is the named unit of work under test: it knows how to invoke 
 ```rust
 use feotest::controls::Cost;
 use feotest::criteria::{Criteria, Criterion};
-use feotest::model::{ContractViolation, Defect};
+use feotest::model::{ContractViolation, InvokeError};
 use feotest::service_contract::ServiceContract;
 
 struct TranslationService;
@@ -77,7 +77,7 @@ impl ServiceContract for TranslationService {
         "translation-service"
     }
 
-    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
         // Call your service and return its raw response — malformed or not.
         Ok(my_service_call(input))
     }
@@ -102,7 +102,7 @@ The required members are:
 
 - **`Input` / `Output`** — the type fed to each invocation and the raw response type the service returns.
 - **`id`** — a unique identifier, used in spec filenames, reports, and CLI output.
-- **`invoke`** — invokes the service once and returns its raw response. It returns `Ok(output)` whenever *any* response comes back, well-formed or malformed; `Err(Defect)` is reserved for the case where no response is obtainable at all (a transport failure, a panic-class fault) and aborts the run rather than counting as a failed sample.
+- **`invoke`** — invokes the service once and returns its raw response. It returns `Ok(output)` whenever *any* response comes back, well-formed or malformed. When nothing usable comes back it returns an `InvokeError`: `InvokeError::Undelivered`, carrying the delivery cause (a 429, a 5xx, a timeout, an unreachable endpoint), is a failed sample and the run goes on; `InvokeError::Defect`, for a service that cannot be used as configured, aborts the run. `?` on a `Defect` or an `Undelivered` converts to the matching variant.
 - **`criteria`** — the acceptance criteria that judge each response. Each criterion is a named check built from postconditions — closures that inspect the response and return `Ok(())` on success or `Err(ContractViolation)` on failure.
 
 Every criterion is judged **independently** on every sample's response — there is no short-circuit across criteria — yielding a pass rate per criterion. A sample counts as a composite success only when every criterion passes. Within a single criterion, postconditions are checked in declaration order and the first failure determines that criterion's failure reason for the sample.
@@ -503,9 +503,10 @@ This distinction is critical:
 | Situation | What it is | What happens |
 |---|---|---|
 | The service returns invalid JSON | **Contract violation** (trial failure) | Counted as a failed trial. Statistical analysis continues. |
-| The service call panics or yields no response | **Software defect** | The run aborts. This is not a statistical event — it is a bug. |
+| The service delivers nothing usable: a 429, a 5xx, a timeout, an unreachable endpoint | **Failed delivery** (`InvokeError::Undelivered`) | Counted as a failed trial for every criterion, keyed by its delivery cause (`undelivered: rate-limited`, and so on). The run continues. |
+| The service cannot be used as configured, or the call panics | **Software defect** (`InvokeError::Defect`) | The run aborts. This is not a statistical event — it is a bug. |
 
-Contract violations are the raw material of probabilistic testing. Defects are not. A panic inside `invoke`, like an explicit `Err(Defect)`, aborts the run with a clear diagnostic instead of being counted as a sample. This is deliberate: a defective program must not be statistically analysed.
+Contract violations and failed deliveries are the raw material of probabilistic testing. Defects are not. A panic inside `invoke`, like an explicit `Err(InvokeError::Defect(..))`, aborts the run with a clear diagnostic instead of being counted as a sample. This is deliberate: a defective program must not be statistically analysed.
 
 ### Criteria in depth
 
@@ -940,15 +941,17 @@ remainder of the run.
 
 ### Token tracking
 
-A contract reports token consumption through the `Cost` handle passed to `invoke`:
+A contract reports the tokens of each model call it makes through the `Cost` handle passed to `invoke`, naming the model and stating its input and output tokens apart:
 
 ```rust
-fn invoke(&self, input: &String, cost: &mut Cost) -> Result<ChatResponse, Defect> {
+fn invoke(&self, input: &String, cost: &mut Cost) -> Result<ChatResponse, InvokeError> {
     let response = self.llm.chat(input);
-    cost.record_tokens(response.total_tokens());
+    cost.record(Usage::of("openai", "small-model", response.input_tokens(), response.output_tokens()));
     Ok(response)
 }
 ```
+
+A service that is not a language model, and knows its cost only as one number with no model behind it, records `Usage::unsplit(total)`. Everything recorded through `Cost` counts against the service's token budget. A judge's tokens are its own: they never count against the service's budget or appear in the service's token figures, and a judge may declare a token budget of its own. When a judge's budget runs out the run stops before the next sample, the termination names the judge, and the verdict is inconclusive.
 
 For simpler cases, a static per-sample token charge can be configured on the `ExecutionConfig` with `.with_static_token_charge(tokens)`.
 

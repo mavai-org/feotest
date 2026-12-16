@@ -6,7 +6,7 @@ use std::fmt;
 use feotest::controls::Cost;
 use feotest::criteria::{Criteria, Criterion};
 use feotest::experiment::ExploreExperiment;
-use feotest::model::Defect;
+use feotest::model::InvokeError;
 use feotest::service_contract::ServiceContract;
 use feotest::spec::explore::{ExplorationSpec, ExploreSpecWriter, FactorYamlValue};
 
@@ -34,7 +34,7 @@ impl ServiceContract for MockService {
         "mock"
     }
 
-    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
         Ok(input.clone())
     }
 

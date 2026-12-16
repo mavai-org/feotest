@@ -100,13 +100,6 @@ impl LanguageModelJudge {
         &self.content
     }
 
-    /// The judge's own token budget, if it declares one. It is never the
-    /// service's.
-    #[must_use]
-    pub const fn token_budget(&self) -> Option<u64> {
-        self.token_budget
-    }
-
     fn message(&self, request: &JudgeRequest) -> String {
         self.template.as_ref().map_or_else(
             || request.default_message(),
@@ -163,7 +156,7 @@ impl LanguageModelJudge {
         if let Some((input, output)) = answer.tokens {
             tokens.record(
                 &self.name,
-                &Usage::of(self.provider.as_str(), &self.model, input, output),
+                Usage::of(self.provider.as_str(), &self.model, input, output),
             );
         }
         Judgement::read(&answer.text)
@@ -225,6 +218,10 @@ impl Judge for LanguageModelJudge {
 
     fn attempts_allowed(&self) -> u32 {
         self.retry.map_or(1, |policy| policy.attempts)
+    }
+
+    fn token_budget(&self) -> Option<u64> {
+        self.token_budget
     }
 
     fn judge(

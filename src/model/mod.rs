@@ -4,11 +4,15 @@
 //! explicit, and carry no behaviour beyond construction and access.
 
 mod defect;
+mod delivery;
+mod invoke_error;
 mod outcome;
 mod sample;
 pub(crate) mod types;
 
 pub use defect::Defect;
+pub use delivery::{DeliveryCause, Undelivered};
+pub use invoke_error::InvokeError;
 pub use outcome::{ContractViolation, Outcome};
 pub use sample::SampleAggregate;
 pub use types::{
