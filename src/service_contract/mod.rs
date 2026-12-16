@@ -7,6 +7,10 @@
 
 use std::fmt;
 
+mod judges;
+
+pub(crate) use judges::JudgeIdentity;
+
 use crate::controls::Cost;
 use crate::criteria::{Criteria, InputCheck, RubricSource};
 use crate::latency::LatencyCriterion;
@@ -359,6 +363,20 @@ impl CovariateDeclaration {
         Self::new("timezone", CovariateCategory::Infrastructure)
     }
 
+    /// A judge's covariate, `judge:<name>`, a hard gate. A contract whose
+    /// criteria name a judge needs no declaration: the run adds this one
+    /// itself. A judge's own contract, whose service under test is the
+    /// judge, declares it and resolves it to the judge's
+    /// [`fingerprint`](crate::judging::Judge::fingerprint), so that its
+    /// baselines carry the value the judged contracts' records carry.
+    #[must_use]
+    pub fn judge(name: &str) -> Self {
+        Self::new(
+            crate::judging::judge_covariate(name),
+            CovariateCategory::Configuration,
+        )
+    }
+
     /// The covariate key.
     #[must_use]
     pub fn key(&self) -> &str {
@@ -483,6 +501,13 @@ mod tests {
 
     fn inputs(texts: &[&str]) -> Vec<String> {
         texts.iter().map(|&t| t.to_owned()).collect()
+    }
+
+    #[test]
+    fn a_judge_covariate_is_a_hard_gate_keyed_by_the_judge() {
+        let declaration = CovariateDeclaration::judge("safe-advice");
+        assert_eq!(declaration.key(), "judge:safe-advice");
+        assert!(declaration.category().is_hard_gate());
     }
 
     #[test]

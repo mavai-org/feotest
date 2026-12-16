@@ -38,6 +38,22 @@ pub use stock::{RubricUse, StockInstruction, stock_instruction, stock_instructio
 /// The version of the judgement schema every judge answers in.
 pub const JUDGEMENT_SCHEMA_VERSION: &str = "mavai-judgement/1";
 
+/// The prefix of a judge's covariate: a run's identity holds one
+/// configuration covariate `judge:<name>` for each judge its criteria name,
+/// with the judge's fingerprint as its value.
+pub const JUDGE_COVARIATE_PREFIX: &str = "judge:";
+
+/// The key of the covariate under which a named judge enters a run's
+/// identity.
+///
+/// ```
+/// assert_eq!(feotest::judging::judge_covariate("safe-advice"), "judge:safe-advice");
+/// ```
+#[must_use]
+pub fn judge_covariate(name: &str) -> String {
+    format!("{JUDGE_COVARIATE_PREFIX}{name}")
+}
+
 /// The judgement schema, as JSON text: what a judge backed by a model
 /// imposes on the model's answer through the provider's structured output.
 pub const JUDGEMENT_SCHEMA: &str = include_str!("material/mavai-judgement-1.schema.json");
@@ -67,6 +83,14 @@ pub trait Judge: Send + Sync {
     /// The stock instruction the judge is given, if it is given one.
     fn stock_instruction(&self) -> Option<&'static StockInstruction> {
         None
+    }
+
+    /// Everything the judge runs under, as a baseline's provenance records
+    /// it: what the fingerprint covers, and what only decides whether a
+    /// judgement arrives, such as its retry, pacing and budget. Recorded beside the
+    /// fingerprint and never compared. Empty unless the judge states it.
+    fn configuration(&self) -> Vec<(String, String)> {
+        Vec::new()
     }
 
     /// The attempts the judge allows for one judgement: 1 unless it

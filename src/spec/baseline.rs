@@ -60,6 +60,13 @@ pub struct BaselineSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expiration: Option<ExpirationBlock>,
 
+    /// What the run ran under, recorded and never compared: each judge's
+    /// full configuration, its retry and pacing included, keyed
+    /// `judge:<name>:<key>`. What is compared is the judge's fingerprint,
+    /// in [`covariates`](Self::covariates).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provenance: BTreeMap<String, String>,
+
     /// Integrity hash of the spec content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_fingerprint: Option<String>,
@@ -373,6 +380,7 @@ impl BaselineSpec {
             statistics,
             cost: None,
             expiration: None,
+            provenance: BTreeMap::new(),
             content_fingerprint: None,
         }
     }

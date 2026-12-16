@@ -19,13 +19,14 @@ use crate::model::{
     TerminationInfo, TerminationReason, TestIdentity, TestIntent, ThresholdOrigin, Warning,
 };
 use crate::ptest::approach::{self, CriterionBaselineTally, RunPlan};
+use crate::ptest::baseline::{Resolution, changed_judge_notice};
 use crate::ptest::builder::ThresholdApproach;
 use crate::ptest::diagnostics;
 use crate::ptest::disclosure;
 use crate::ptest::judge::{self, CriterionContext};
 use crate::ptest::preflight::{self, Configuration, RefusedPart, Requirement};
 use crate::service_contract::ServiceContract;
-use crate::service_contract::{CovariateContext, require_judged_input};
+use crate::service_contract::{CovariateContext, JudgeIdentity, require_judged_input};
 use crate::spec::{BaselineSpec, SpecResolver};
 use crate::statistics::decision::{DimensionDecisions, compose_overall_verdict};
 use crate::statistics::feasibility::feasibility_check;
@@ -139,9 +140,14 @@ fn resolve_baseline(
     baseline: BaselineContext,
     service_contract_id: &str,
     warnings: &mut Vec<Warning>,
-) -> Option<BaselineSpec> {
-    baseline.pre_resolved_spec.or_else(|| {
-        baseline.spec_resolver.as_ref().and_then(|resolver| {
+) -> Resolution {
+    if baseline.pre_resolved_spec.is_some() {
+        return Resolution::found(baseline.pre_resolved_spec);
+    }
+    baseline
+        .spec_resolver
+        .as_ref()
+        .map_or_else(Resolution::default, |resolver| {
             crate::ptest::baseline::resolve(
                 resolver,
                 service_contract_id,
@@ -149,7 +155,36 @@ fn resolve_baseline(
                 warnings,
             )
         })
-    })
+}
+
+/// The functional dimension's mode for resolving the plan and the
+/// criteria's baseline tallies. A baseline that a changed judge
+/// invalidates leaves the empirical criteria INCONCLUSIVE, as an advisory
+/// dimension would, instead of stopping the run for want of a baseline:
+/// the cause is known and the notice names it.
+///
+/// # Panics
+///
+/// Panics, with the notice, when a judge changed and the approach needs
+/// the baseline to size the run.
+fn baseline_mode(
+    approach: &ThresholdApproach,
+    changed_judges: &[String],
+    functional: EnforcementMode,
+) -> EnforcementMode {
+    if changed_judges.is_empty() {
+        return functional;
+    }
+    if matches!(
+        approach,
+        ThresholdApproach::ConfidenceFirst { .. } | ThresholdApproach::RiskDriven { .. }
+    ) {
+        panic!(
+            "the run cannot be sized: {}",
+            changed_judge_notice(changed_judges)
+        );
+    }
+    EnforcementMode::Advisory
 }
 
 /// Everything resolved before the first sample: the baseline, the plan, the
@@ -196,6 +231,11 @@ where
     let mut warnings: Vec<Warning> = Vec::new();
     let service_contract_id = contract.id().to_owned();
     let contract_criteria = contract.criteria();
+    let judges = JudgeIdentity::of(&contract_criteria);
+    let baseline = BaselineContext {
+        covariate_context: judges.extend(baseline.covariate_context),
+        ..baseline
+    };
 
     let prepared = prepare(
         contract,
@@ -281,18 +321,24 @@ fn prepare<C: ServiceContract>(
 where
     C::Output: 'static,
 {
-    let baseline_spec = resolve_baseline(baseline, service_contract_id, warnings);
+    let resolution = resolve_baseline(baseline, service_contract_id, warnings);
+    let baseline_spec = resolution.spec;
+    let functional = baseline_mode(
+        &criteria.approach,
+        &resolution.changed_judges,
+        criteria.enforcement.functional(),
+    );
     let criterion_tallies = empirical_criterion_tallies(
         &contract_criteria.targets(),
         baseline_spec.as_ref(),
-        criteria.enforcement.functional(),
+        functional,
     );
     let aggregate = baseline_spec.as_ref().map(aggregate_tally);
     let plan = approach::resolve_plan(
         &criteria.approach,
         aggregate.as_ref(),
         &criterion_tallies,
-        criteria.enforcement.functional(),
+        functional,
     );
     let latency_constraints = resolve_latency_constraints(
         contract.latency(),
@@ -513,8 +559,17 @@ fn decide<O: 'static>(
     let analysis = rows
         .iter()
         .find_map(|row| row.statistical_analysis().cloned());
-    let (provenance, baseline_prov, disclosure_entries) =
+    let (provenance, baseline_prov, mut disclosure_entries) =
         build_record_provenance(criteria, prepared, &rows, expiration_info, summary);
+    // Each judge by its fingerprint, `judge:<name>`: the value its own
+    // contracts' records carry, so a reader sees both concern one
+    // instrument.
+    disclosure_entries.extend(
+        JudgeIdentity::of(contract_criteria)
+            .covariates()
+            .iter()
+            .cloned(),
+    );
 
     let mut builder = VerdictRecord::builder(
         TestIdentity::new(service_contract_id),

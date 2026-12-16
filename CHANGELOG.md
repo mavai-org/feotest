@@ -58,6 +58,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the run stopped".
 - A service's recorded duration is its invocation alone: a judge's time is
   never in it.
+- **A judge is part of a run's identity.** Each judge a contract's criteria
+  name is a configuration covariate, `judge:<name>`, valued by its
+  fingerprint: in the baseline and its filename, in baseline selection, and
+  in the verdict's disclosure. A changed judge fails selection; the warning
+  names it and asks for a new measurement, and the baseline-derived
+  criteria are INCONCLUSIVE. A run the baseline would size stops before the
+  first sample instead. A judge's retry, pacing and token budget are not in
+  the fingerprint; `Judge::configuration` states the full configuration,
+  which `measure` records in the baseline's new `provenance` block, never
+  compared. `CovariateDeclaration::judge(name)` declares the same covariate
+  on a judge's own contract.
 
 ### Changed
 

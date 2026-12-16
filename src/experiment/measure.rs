@@ -11,7 +11,7 @@ use crate::experiment::engine::{
     ContractExecutionResult, ExecutionEngine, judge_budgets, sample_contract,
 };
 use crate::experiment::judgement::{self, JudgementState, NormativeJudgement};
-use crate::service_contract::{ServiceContract, require_judged_input};
+use crate::service_contract::{JudgeIdentity, ServiceContract, require_judged_input};
 use crate::spec::SpecResolver;
 use crate::spec::baseline::{
     BaselineSpec, CriterionStatistics, ExpirationBlock, RequirementsBlock, StatisticsBlock,
@@ -218,12 +218,22 @@ where
             &judgements,
         );
 
-        let cov_keys: Vec<&str> = self.covariate_keys.iter().map(String::as_str).collect();
-        let spec_path = self.spec_resolver.as_ref().and_then(|resolver| {
-            resolver
-                .write(&spec, &cov_keys, &self.covariate_profile)
-                .ok()
-        });
+        // Each judge the criteria name is a configuration covariate of the
+        // baseline, with its full configuration recorded as provenance.
+        let judges = JudgeIdentity::of(&criteria);
+        let mut spec = spec;
+        spec.provenance.extend(judges.provenance().iter().cloned());
+        let cov_keys: Vec<&str> = self
+            .covariate_keys
+            .iter()
+            .map(String::as_str)
+            .chain(judges.keys())
+            .collect();
+        let profile = self.covariate_profile.extended(judges.covariates());
+        let spec_path = self
+            .spec_resolver
+            .as_ref()
+            .and_then(|resolver| resolver.write(&spec, &cov_keys, &profile).ok());
 
         render_output(
             &self.service_contract_id,

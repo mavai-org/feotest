@@ -338,6 +338,47 @@ fn retry_and_pacing_leave_the_fingerprint_alone() {
 }
 
 #[test]
+fn the_configuration_records_the_run_controls_beside_what_the_fingerprint_covers() {
+    let judge = safe_advice()
+        .retry(3, Duration::from_millis(5))
+        .pacing(crate::controls::PacingConfig::new().min_ms_per_sample(10))
+        .token_budget(50_000)
+        .build_in(&environment(&[("MAVAI_LLM_ENDPOINT", "http://x")]))
+        .unwrap();
+    let configuration = judge.configuration();
+    let value = |key: &str| {
+        configuration
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(value("retry").as_deref(), Some("3 attempts, 5 ms apart"));
+    assert_eq!(value("pacing").as_deref(), Some("10 ms between requests"));
+    assert_eq!(value("token-budget").as_deref(), Some("50000"));
+    assert_eq!(
+        value("judgement-schema").as_deref(),
+        Some("mavai-judgement/1")
+    );
+    // The long texts by their fingerprint, never verbatim.
+    assert_eq!(
+        value("system-prompt-fingerprint").map(|v| v.len()),
+        Some(12)
+    );
+    assert!(value("system-prompt").is_none());
+
+    let plain = safe_advice()
+        .build_in(&environment(&[("MAVAI_LLM_ENDPOINT", "http://x")]))
+        .unwrap();
+    assert!(
+        plain
+            .configuration()
+            .iter()
+            .all(|(k, _)| k != "retry" && k != "pacing" && k != "token-budget")
+    );
+    assert_eq!(judge.fingerprint(), plain.fingerprint());
+}
+
+#[test]
 fn a_stock_instruction_is_sent_as_published_and_states_its_rubric_use() {
     let judge = LanguageModelJudge::named("equivalent")
         .model("m")

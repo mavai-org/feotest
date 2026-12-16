@@ -760,6 +760,12 @@ The `SpecResolver` searches for spec files by service contract ID:
 
 For a contract without covariates, the spec file is expected at `{spec_dir}/{service_contract_id}.yaml`. Contracts that declare covariates write footprint-suffixed filenames instead, and the resolver performs covariate-aware baseline selection: configuration covariates must match exactly (a hard gate), while temporal, infrastructure, and other soft categories are scored with warnings on mismatch. A misaligned baseline can render the verdict Inconclusive rather than silently comparing unlike conditions.
 
+**Judges are covariates too.** Each judge a contract's criteria name enters the run's identity as one configuration covariate, `judge:<name>`, whose value is the judge's fingerprint; you declare nothing. The fingerprint covers what determines a judgement's content (the instruction, the model, the sampling settings, the deadline and so on). It leaves out what decides only whether a judgement arrives: a judge's retry, pacing and token budget can be tuned without invalidating a baseline, and are recorded under the baseline's `provenance`, beside the rest of the judge's configuration.
+
+A changed judge invalidates the contract's baseline, every criterion of it. The test's warning names the judge and asks for a new measurement; its baseline-derived criteria are Inconclusive, while criteria with a stipulated threshold are decided as usual. If the baseline is also needed to size the run (the confidence-first and risk-driven approaches), the run stops before the first sample with the same message.
+
+When the judge is itself the service under test, its contract declares `CovariateDeclaration::judge(name)` and resolves it to the judge's `fingerprint()`, so that its records and the judged contracts' records show the same value for the same instrument.
+
 ### Spec lifecycle
 
 Baseline specs should be committed to version control. They represent a

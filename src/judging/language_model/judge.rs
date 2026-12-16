@@ -15,7 +15,7 @@ use super::transport::{Failed, RetryPolicy, post, with_retry};
 use crate::controls::{TokenLedger, Usage};
 use crate::judging::{
     Judge, JudgeFailure, JudgeRequest, Judged, Judgement, RequestTemplate, RubricUse,
-    StockInstruction, Undelivered,
+    StockInstruction, Undelivered, fingerprint_of,
 };
 use crate::model::Defect;
 
@@ -93,11 +93,57 @@ impl LanguageModelJudge {
     }
 
     /// The judge's content-determining configuration: the object its
-    /// fingerprint is computed over. Retry and pacing are not in it: they
-    /// change how many judgements arrive, not what a judgement says.
+    /// fingerprint is computed over. Retry, pacing and the token budget are
+    /// not in it: they change how many judgements arrive, not what a
+    /// judgement says.
     #[must_use]
     pub const fn content_configuration(&self) -> &Value {
         &self.content
+    }
+
+    /// The provenance entries: every content-determining key, the long
+    /// texts (system prompt, request template) by their fingerprint, then
+    /// the stock instruction, retry, pacing and token budget where declared.
+    fn provenance(&self) -> Vec<(String, String)> {
+        let mut entries: Vec<(String, String)> = Vec::new();
+        if let Value::Object(content) = &self.content {
+            for (key, value) in content {
+                let entry = match (key.as_str(), value) {
+                    ("system-prompt" | "request-template", text) => {
+                        (format!("{key}-fingerprint"), fingerprint_of(text))
+                    }
+                    (_, Value::String(text)) => (key.clone(), text.clone()),
+                    (_, other) => (key.clone(), other.to_string()),
+                };
+                entries.push(entry);
+            }
+        }
+        if let Some(stock) = self.stock {
+            entries.push((
+                "stock-instruction".to_owned(),
+                stock.identifier().to_owned(),
+            ));
+        }
+        if let Some(policy) = self.retry {
+            entries.push((
+                "retry".to_owned(),
+                format!(
+                    "{} attempts, {} ms apart",
+                    policy.attempts,
+                    policy.delay.as_millis()
+                ),
+            ));
+        }
+        if !self.pacing_delay.is_zero() {
+            entries.push((
+                "pacing".to_owned(),
+                format!("{} ms between requests", self.pacing_delay.as_millis()),
+            ));
+        }
+        if let Some(tokens) = self.token_budget {
+            entries.push(("token-budget".to_owned(), tokens.to_string()));
+        }
+        entries
     }
 
     fn message(&self, request: &JudgeRequest) -> String {
@@ -214,6 +260,10 @@ impl Judge for LanguageModelJudge {
             Some(template) if !template.reads_rubric() => RubricUse::None,
             _ => RubricUse::Unstated,
         }
+    }
+
+    fn configuration(&self) -> Vec<(String, String)> {
+        self.provenance()
     }
 
     fn attempts_allowed(&self) -> u32 {

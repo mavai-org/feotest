@@ -82,6 +82,10 @@ impl Judge for ScriptedJudge {
         &self.fingerprint
     }
 
+    fn configuration(&self) -> Vec<(String, String)> {
+        vec![("type".to_owned(), "scripted".to_owned())]
+    }
+
     fn judge(
         &self,
         request: &JudgeRequest,
