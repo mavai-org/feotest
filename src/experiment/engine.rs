@@ -6,11 +6,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
 use crate::controls::{Cost, ExecutionConfig, RunBudget, TokenLedger, TokenRecorder};
-use crate::criteria::{Criteria, CriteriaCounts, CriterionSampleResult, Sample};
+use crate::criteria::{
+    Criteria, CriteriaCounts, CriterionSampleResult, JudgeCheck, JudgeCheckOutcome, Sample,
+    TrialPosition,
+};
 use crate::judging::JudgeDefect;
 use crate::model::{
     CostSummary, Defect, ExecutionSummary, InvokeError, SampleAggregate, TerminationInfo,
-    TerminationReason, Undelivered,
+    TerminationReason, TokenCallerKind, Undelivered,
 };
 use crate::service_contract::ServiceContract;
 
@@ -119,6 +122,49 @@ impl fmt::Display for SampleAbort {
 }
 
 impl std::error::Error for SampleAbort {}
+
+/// A run stopped part-way: what stopped it, and what it had counted.
+#[derive(Debug)]
+pub struct StoppedRun {
+    abort: SampleAbort,
+    so_far: Box<ContractExecutionResult>,
+}
+
+impl StoppedRun {
+    /// What stopped the run.
+    #[must_use]
+    pub const fn abort(&self) -> &SampleAbort {
+        &self.abort
+    }
+
+    /// What the run had counted. Its summary counts the sample it stopped
+    /// on as executed, and as neither a success nor a failure; when a judge
+    /// could not be used, that trial is undecided on the criterion the judge
+    /// was asked for.
+    #[must_use]
+    pub const fn so_far(&self) -> &ContractExecutionResult {
+        &self.so_far
+    }
+
+    /// What stopped the run, and what it had counted.
+    pub(crate) fn into_parts(self) -> (SampleAbort, Box<ContractExecutionResult>) {
+        (self.abort, self.so_far)
+    }
+
+    /// The message a stopped run reports; see [`SampleAbort::describe`].
+    #[must_use]
+    pub fn describe(&self, run: &str) -> String {
+        self.abort.describe(run)
+    }
+}
+
+impl fmt::Display for StoppedRun {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.abort.fmt(f)
+    }
+}
+
+impl std::error::Error for StoppedRun {}
 
 /// Takes one sample of a contract: invokes the service, timing the
 /// invocation alone, then evaluates every criterion on what came back.
@@ -250,7 +296,7 @@ impl ExecutionEngine {
     ///
     /// Each sample is wrapped in [`catch_unwind`]: a caught panic, like an
     /// explicit `Err(SampleAbort)`, **aborts** the run: the engine stops and
-    /// returns the abort rather than counting the sample. A failed delivery
+    /// returns the abort rather than judging the sample. A failed delivery
     /// and a malformed-but-received response are not aborts: the closure
     /// returns them as counted criterion failures.
     ///
@@ -267,8 +313,8 @@ impl ExecutionEngine {
     ///
     /// # Errors
     ///
-    /// Returns the [`SampleAbort`] of any sample (warmup or counted) that
-    /// yields one.
+    /// Returns a [`StoppedRun`], with the [`SampleAbort`] and what the run had
+    /// counted, when any sample (warmup or counted) yields an abort.
     ///
     /// # Panics
     ///
@@ -280,30 +326,36 @@ impl ExecutionEngine {
         run_budget: Option<&RunBudget>,
         judge_budgets: &[(String, u64)],
         mut sample: F,
-    ) -> Result<ContractExecutionResult, SampleAbort>
+    ) -> Result<ContractExecutionResult, StoppedRun>
     where
         F: FnMut(&I) -> Result<SampleEvaluation, SampleAbort>,
     {
         assert!(!inputs.is_empty(), "inputs must not be empty");
+        let input_count = u32::try_from(inputs.len()).expect("the input count fits in u32");
 
         for i in 0..config.warmup() {
             let input = &inputs[i as usize % inputs.len()];
-            let warmup = invoke_sample(&mut sample, input)?;
+            let warmup = invoke_sample(&mut sample, input).map_err(|abort| {
+                RunProgress::default().stopped(
+                    config,
+                    token_recorder,
+                    run_budget,
+                    Instant::now(),
+                    abort,
+                    None,
+                )
+            })?;
             token_recorder.record(warmup.service_tokens.total());
         }
 
         let start = Instant::now();
-        let mut aggregate = SampleAggregate::new();
-        let mut criteria_counts = CriteriaCounts::new();
-        let mut ledger = TokenLedger::new();
-        let mut judge_spend = TokenLedger::new();
-        let mut undelivered: BTreeMap<String, u32> = BTreeMap::new();
+        let mut progress = RunProgress::default();
         let mut termination = TerminationInfo::new(TerminationReason::Completed);
 
         for i in 0..config.samples() {
             if let Some(stop) = check_pre_sample_budgets(config, token_recorder, run_budget, start)
-                .map(TerminationInfo::new)
-                .or_else(|| check_judge_budgets(judge_budgets, &judge_spend))
+                .map(|reason| exhausted(reason, config))
+                .or_else(|| check_judge_budgets(judge_budgets, &progress.judge_tokens))
             {
                 termination = stop;
                 break;
@@ -312,50 +364,175 @@ impl ExecutionEngine {
             apply_pacing(i, config);
 
             let tokens_before = token_recorder.total();
-            let input = &inputs[i as usize % inputs.len()];
-            let evaluation = invoke_sample(&mut sample, input)?;
+            let position = TrialPosition {
+                trial: i,
+                input_index: i % input_count,
+            };
+            let evaluation = match invoke_sample(&mut sample, &inputs[i as usize % inputs.len()]) {
+                Ok(evaluation) => evaluation,
+                Err(abort) => {
+                    return Err(progress.stopped(
+                        config,
+                        token_recorder,
+                        run_budget,
+                        start,
+                        abort,
+                        Some(position),
+                    ));
+                }
+            };
 
             token_recorder.record(evaluation.service_tokens.total());
             record_post_trial_consumption(config, token_recorder, run_budget, tokens_before);
-            ledger.absorb(&evaluation.service_tokens);
-            ledger.absorb(&evaluation.judge_tokens);
-            judge_spend.absorb(&evaluation.judge_tokens);
-            if let Some(failed) = &evaluation.undelivered {
-                *undelivered.entry(failed.cause_label()).or_insert(0) += 1;
-            }
-            criteria_counts.record_sample(&evaluation.results);
-            record_contract_sample(&mut aggregate, &evaluation, config.max_example_failures());
+            progress.record(&evaluation, position, config.max_example_failures());
 
             let remaining = config.samples() - (i + 1);
-            if let Some(reason) = check_early_termination(&aggregate, remaining, config) {
+            if let Some(reason) = check_early_termination(&progress.aggregate, remaining, config) {
                 termination = TerminationInfo::new(reason);
                 break;
             }
         }
 
+        let executed = progress.aggregate.total();
+        Ok(progress.finish(
+            config,
+            token_recorder,
+            run_budget,
+            start,
+            executed,
+            termination,
+        ))
+    }
+}
+
+/// The trial a judge could not be used on: undecided, with the judge's
+/// request undelivered.
+fn unusable_judge(defect: &JudgeDefect) -> CriterionSampleResult {
+    let check = JudgeCheck::new(
+        defect.judge().to_owned(),
+        defect.fingerprint().to_owned(),
+        JudgeCheckOutcome::Undelivered(Undelivered::defective(defect.defect())),
+        1,
+    );
+    CriterionSampleResult::of(defect.criterion().to_owned(), Vec::new(), vec![check])
+}
+
+/// What a run has counted so far.
+#[derive(Default)]
+struct RunProgress {
+    aggregate: SampleAggregate,
+    criteria_counts: CriteriaCounts,
+    service_tokens: TokenLedger,
+    judge_tokens: TokenLedger,
+    undelivered: BTreeMap<String, u32>,
+}
+
+impl RunProgress {
+    fn record(&mut self, evaluation: &SampleEvaluation, position: TrialPosition, examples: u32) {
+        self.service_tokens.absorb(&evaluation.service_tokens);
+        self.judge_tokens.absorb(&evaluation.judge_tokens);
+        if let Some(failed) = &evaluation.undelivered {
+            *self.undelivered.entry(failed.cause_label()).or_insert(0) += 1;
+        }
+        self.criteria_counts
+            .record_sample(&evaluation.results, position);
+        record_contract_sample(&mut self.aggregate, evaluation, examples);
+    }
+
+    /// The run's result, `executed` samples having been begun.
+    fn finish(
+        self,
+        config: &ExecutionConfig,
+        token_recorder: &TokenRecorder,
+        run_budget: Option<&RunBudget>,
+        start: Instant,
+        executed: u32,
+        termination: TerminationInfo,
+    ) -> ContractExecutionResult {
+        let mut tokens = self.service_tokens.token_rows(TokenCallerKind::Service);
+        tokens.extend(self.judge_tokens.token_rows(TokenCallerKind::Judge));
         let cost = build_cost_summary(
             start.elapsed(),
             token_recorder.total(),
-            aggregate.total(),
+            executed,
             run_budget,
-        );
+        )
+        .with_tokens(tokens);
         let summary = ExecutionSummary::new(
             config.samples(),
-            aggregate.total(),
-            aggregate.successes(),
-            aggregate.failures(),
+            executed,
+            self.aggregate.successes(),
+            self.aggregate.failures(),
             termination,
             cost,
         );
-
-        Ok(ContractExecutionResult {
-            aggregate,
-            criteria_counts,
+        let mut ledger = self.service_tokens;
+        ledger.absorb(&self.judge_tokens);
+        ContractExecutionResult {
+            aggregate: self.aggregate,
+            criteria_counts: self.criteria_counts,
             summary,
             token_recorder: token_recorder.clone(),
             ledger,
-            undelivered,
-        })
+            undelivered: self.undelivered,
+        }
+    }
+
+    /// The run stopped by `abort`, on counted trial `trial` or, with none,
+    /// during warmup. The sample it stopped on was begun, so it is counted
+    /// as executed, as neither a success nor a failure. A judge's defect
+    /// leaves that trial undecided on the criterion it was asked for, which
+    /// records the request among the judge's errors.
+    fn stopped(
+        mut self,
+        config: &ExecutionConfig,
+        token_recorder: &TokenRecorder,
+        run_budget: Option<&RunBudget>,
+        start: Instant,
+        abort: SampleAbort,
+        trial: Option<TrialPosition>,
+    ) -> StoppedRun {
+        let termination =
+            match &abort {
+                // A service's defect leaves no record, so its reason is never
+                // read: the run's caller reports the defect itself.
+                SampleAbort::Service(defect) => TerminationInfo::new(TerminationReason::Completed)
+                    .with_detail(defect.to_string()),
+                SampleAbort::Judge(defect) => TerminationInfo::new(TerminationReason::JudgeDefect)
+                    .with_detail(defect.to_string()),
+            };
+        let executed = self.aggregate.total() + u32::from(trial.is_some());
+        if let (SampleAbort::Judge(defect), Some(position)) = (&abort, trial) {
+            self.criteria_counts
+                .record_sample(&[unusable_judge(defect)], position);
+        }
+        let so_far = self.finish(
+            config,
+            token_recorder,
+            run_budget,
+            start,
+            executed,
+            termination,
+        );
+        StoppedRun {
+            abort,
+            so_far: Box::new(so_far),
+        }
+    }
+}
+
+/// The termination of a run the service's own budget, or a run-scoped one,
+/// ended. Only the service's own states the behaviour it was answered with.
+const fn exhausted(reason: TerminationReason, config: &ExecutionConfig) -> TerminationInfo {
+    let own = matches!(
+        reason,
+        TerminationReason::TimeBudgetExhausted | TerminationReason::TokenBudgetExhausted
+    );
+    let termination = TerminationInfo::new(reason);
+    if own {
+        termination.with_exhaustion_behavior(config.on_budget_exhausted())
+    } else {
+        termination
     }
 }
 
@@ -368,9 +545,14 @@ fn check_judge_budgets(
 ) -> Option<TerminationInfo> {
     judge_budgets
         .iter()
-        .find(|(judge, budget)| judge_spend.total_for(judge) >= *budget)
-        .map(|(judge, _)| {
-            TerminationInfo::new(TerminationReason::TokenBudgetExhausted).with_budget_owner(judge)
+        .map(|(judge, budget)| (judge, *budget, judge_spend.total_for(judge)))
+        .find(|(_, budget, spent)| spent >= budget)
+        .map(|(judge, budget, spent)| {
+            TerminationInfo::new(TerminationReason::TokenBudgetExhausted)
+                .with_budget_owner(judge)
+                .with_detail(format!(
+                    "judge '{judge}': {spent} tokens consumed of a budget of {budget}"
+                ))
         })
 }
 
@@ -638,8 +820,8 @@ mod tests {
             });
 
         assert_eq!(
-            result.unwrap_err(),
-            SampleAbort::Service(Defect::new("connection refused"))
+            result.unwrap_err().abort(),
+            &SampleAbort::Service(Defect::new("connection refused"))
         );
     }
 
@@ -655,8 +837,8 @@ mod tests {
             });
 
         assert_eq!(
-            result.unwrap_err(),
-            SampleAbort::Service(Defect::new("kaboom"))
+            result.unwrap_err().abort(),
+            &SampleAbort::Service(Defect::new("kaboom"))
         );
     }
 
@@ -683,7 +865,7 @@ mod tests {
         )]))
     }
 
-    fn summary_of(result: Result<ContractExecutionResult, SampleAbort>) -> ExecutionSummary {
+    fn summary_of(result: Result<ContractExecutionResult, StoppedRun>) -> ExecutionSummary {
         result.expect("no defect").summary().clone()
     }
 

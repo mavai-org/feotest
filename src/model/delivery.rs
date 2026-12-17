@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use crate::model::Defect;
+
 /// Why a request delivered nothing usable: the family's delivery causes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeliveryCause {
@@ -32,6 +34,20 @@ impl DeliveryCause {
             Self::UnusableResponse => "unusable-response",
             Self::RateLimited => "rate-limited",
         }
+    }
+
+    /// Whether `label` is the recorded spelling of a delivery cause.
+    pub(crate) fn names(label: &str) -> bool {
+        [
+            Self::Unreachable,
+            Self::ClientDeadline,
+            Self::PeerTimeout,
+            Self::ServerError,
+            Self::UnusableResponse,
+            Self::RateLimited,
+        ]
+        .iter()
+        .any(|cause| cause.as_str() == label)
     }
 }
 
@@ -77,6 +93,17 @@ impl Undelivered {
         }
     }
 
+    /// The request that met a defect, after one attempt: no delivery cause,
+    /// and an HTTP status only where the provider answered one.
+    pub(crate) fn defective(defect: &Defect) -> Self {
+        Self {
+            cause: None,
+            status: defect.status(),
+            message: defect.to_string(),
+            attempts: 1,
+        }
+    }
+
     /// The same failure, with the HTTP status the provider answered.
     #[must_use]
     pub const fn with_status(mut self, status: u16) -> Self {
@@ -118,10 +145,11 @@ impl Undelivered {
     /// `status <n>` for a rejected request.
     #[must_use]
     pub fn cause_label(&self) -> String {
-        self.cause.map_or_else(
-            || format!("status {}", self.status.unwrap_or_default()),
-            |cause| cause.as_str().to_owned(),
-        )
+        match (self.cause, self.status) {
+            (Some(cause), _) => cause.as_str().to_owned(),
+            (None, Some(status)) => format!("status {status}"),
+            (None, None) => "defect".to_owned(),
+        }
     }
 
     /// The attempts made.

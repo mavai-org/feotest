@@ -217,13 +217,13 @@ impl LanguageModelJudge {
             detail
         };
         if UNUSABLE_AS_CONFIGURED.contains(&status) || !self.answered.load(Ordering::Acquire) {
-            return JudgeFailure::Defect(Defect::new(format!(
-                "judge '{}' cannot be used as configured: provider '{}' returned HTTP {status}. \
-                 The run is stopped with no verdict: this is a fault in the test's own machinery, \
-                 not a finding about the service. The provider said: {said}",
-                self.name,
-                self.provider.as_str()
-            )));
+            return JudgeFailure::Defect(
+                Defect::new(format!(
+                    "provider '{}' returned HTTP {status}: {said}",
+                    self.provider.as_str()
+                ))
+                .with_status(status),
+            );
         }
         JudgeFailure::Undelivered(
             Undelivered::rejected(

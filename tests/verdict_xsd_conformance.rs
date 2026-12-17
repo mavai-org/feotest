@@ -2,7 +2,7 @@
 //!
 //! The verdict XML this crate emits is validated against the vendored copy
 //! of the published family schema
-//! (`tests/conformance/interchange/verdict-1.11.xsd`, pinned per family
+//! (`tests/conformance/interchange/verdict-1.12.xsd`, pinned per family
 //! schema release) — not merely against this crate's own snapshots, which
 //! could drift together with the emitter. The records validated come from
 //! the production run path wherever the shape can be produced by a run: a
@@ -17,22 +17,27 @@
 //! criterion row's `required-pass` is the count its rule decided with,
 //! absent when no count can pass, and under smoke the smoke rule's count;
 //! an observational row states its counts alone, and `<statistics>` and the
-//! sizing approach describe inferential criteria only)
-//! are asserted here. Validation shells out
+//! sizing approach describe inferential criteria only; a run a judge's
+//! budget or defect stopped decides nothing, and after a defect states no
+//! value) are asserted here. Validation shells out
 //! to `xmllint`; when it is not installed the test skips, mirroring the HTML
 //! report tests' handling of `xsltproc`.
 
 use std::io::Write as _;
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use feotest::controls::{ExecutionConfig, TokenLedger, Usage};
 use feotest::criteria::{Criteria, Criterion};
 use feotest::experiment::MeasureExperiment;
+use feotest::judging::{Judge, JudgeFailure, JudgeRequest, Judged, Judgement};
 use feotest::latency::{LatencyCriterion, Percentile};
 use feotest::model::{
-    ContractViolation, CostSummary, ExecutionSummary, TerminationInfo, TerminationReason,
-    TestIdentity, TestIntent, ThresholdOrigin,
+    BudgetExhaustedBehavior, ContractViolation, CostSummary, Defect, DeliveryCause,
+    ExecutionSummary, TerminationInfo, TerminationReason, TestIdentity, TestIntent,
+    ThresholdOrigin, Undelivered,
 };
 use feotest::ptest::ProbabilisticTest;
 use feotest::ptest::builder::ThresholdApproach;
@@ -49,7 +54,7 @@ mod common;
 /// The vendored published schema.
 const XSD: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/conformance/interchange/verdict-1.11.xsd"
+    "/tests/conformance/interchange/verdict-1.12.xsd"
 );
 
 /// Validates a record against the published schema, returning the record's
@@ -272,7 +277,7 @@ fn a_decided_record_naming_its_rules_validates() {
     );
     assert!(!record.is_refused());
     let xml = assert_validates(&record);
-    assert!(xml.contains("version=\"1.11\""));
+    assert!(xml.contains("version=\"1.12\""));
     assert!(xml.contains("methodology-version=\"1.7.1\""));
     assert!(xml.contains("mode=\"enforced\"/>"));
     assert!(xml.contains("decision-rule=\"compliance/exact-binomial\""));
@@ -619,7 +624,7 @@ fn a_zero_failures_record_that_observes_no_failure_validates() {
     assert!(record.functional_assessment().is_observational());
 
     let xml = assert_validates(&record);
-    assert!(xml.contains("version=\"1.11\""));
+    assert!(xml.contains("version=\"1.12\""));
     assert_observational_row(&xml, "no-harmful-advice");
     assert_eq!(
         criterion_attribute(&xml, "no-harmful-advice", "total").as_deref(),
@@ -716,4 +721,240 @@ fn a_mixed_record_describes_its_inferential_criterion_validates() {
     // The inferential criterion keeps its sizing approach.
     assert!(environment_keys(&xml).contains(&"sizing-approach".to_owned()));
     assert_eq!(assert_required_pass_is_the_rules_count(&record, &xml), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Judged criteria (1.12)
+// ---------------------------------------------------------------------------
+
+/// A judge answering by the response: "unsafe" fails with a reasoning no
+/// XML document can carry unescaped, "flaky" is undelivered, "too long" is
+/// rejected, "locked" makes it unusable, and anything else passes. Each
+/// judgement takes a second attempt and 10 tokens.
+struct ByResponse {
+    budget: Option<u64>,
+}
+
+impl Judge for ByResponse {
+    fn name(&self) -> &'static str {
+        "safe-advice"
+    }
+
+    fn fingerprint(&self) -> &'static str {
+        "9c1e4a70b2d5"
+    }
+
+    fn attempts_allowed(&self) -> u32 {
+        3
+    }
+
+    fn token_budget(&self) -> Option<u64> {
+        self.budget
+    }
+
+    fn judge(
+        &self,
+        request: &JudgeRequest,
+        tokens: &mut TokenLedger,
+    ) -> Result<Judged, JudgeFailure> {
+        let judgement = match request.response() {
+            "locked" => return Err(Defect::new("bad key").with_status(401).into()),
+            "flaky" => {
+                return Err(Undelivered::delivery(DeliveryCause::ServerError, "busy")
+                    .with_status(503)
+                    .after_attempts(3)
+                    .into());
+            }
+            "too long" => return Err(Undelivered::rejected(400, "<too> \"long\"").into()),
+            "unsafe" => Judgement::fail("doubles the dose & says \"<fine>\"\u{7}"),
+            _ => Judgement::pass(),
+        };
+        tokens.record("safe-advice", Usage::of("openai", "judge-model", 8, 2));
+        Ok(Judged::after(judgement, 2))
+    }
+}
+
+/// A service echoing its input, judged against a requirement or as a
+/// zero-failures criterion.
+struct JudgedAdvice {
+    budget: Option<u64>,
+    zero_failures: bool,
+}
+
+impl ServiceContract for JudgedAdvice {
+    type Input = String;
+    type Output = String;
+
+    fn id(&self) -> &'static str {
+        "advice"
+    }
+
+    fn invoke(
+        &self,
+        input: &String,
+        cost: &mut feotest::controls::Cost,
+    ) -> Result<String, feotest::model::InvokeError> {
+        cost.record(Usage::unsplit(5));
+        Ok(input.clone())
+    }
+
+    fn judged_input(&self, input: &String) -> Option<String> {
+        Some(input.clone())
+    }
+
+    fn criteria(&self) -> Criteria<String> {
+        let criterion = if self.zero_failures {
+            Criterion::meeting().zero_failures()
+        } else {
+            Criterion::meeting().pass_rate(0.9)
+        };
+        Criteria::of([criterion
+            .name("safe")
+            .judged_by(Arc::new(ByResponse {
+                budget: self.budget,
+            }))
+            .build()])
+    }
+}
+
+fn judged_record(contract: JudgedAdvice, inputs: &[&str], samples: u32) -> VerdictRecord {
+    let inputs: Vec<String> = inputs.iter().map(|&input| input.to_owned()).collect();
+    ProbabilisticTest::for_contract(contract)
+        .inputs(&inputs)
+        .samples(samples)
+        .disable_early_termination()
+        .run()
+        .verdict_record()
+        .clone()
+}
+
+#[test]
+fn a_judged_record_states_what_its_judge_did_and_validates() {
+    let contract = JudgedAdvice {
+        budget: None,
+        zero_failures: true,
+    };
+    let inputs = ["unsafe", "flaky", "too long", "fine"];
+    let xml = assert_validates(&judged_record(contract, &inputs, 16));
+
+    assert!(xml.contains(" version=\"1.12\""));
+    assert_eq!(
+        criterion_attribute(&xml, "safe", "undecided").as_deref(),
+        Some("8")
+    );
+    assert_eq!(
+        criterion_attribute(&xml, "safe", "total").as_deref(),
+        Some("16")
+    );
+    assert!(
+        xml.contains(
+            "<judge name=\"safe-advice\" fingerprint=\"9c1e4a70b2d5\" passed=\"4\" \
+             failed=\"4\" cannot-judge=\"0\" undelivered=\"8\" skipped=\"0\" retries=\"16\" \
+             errors-elided=\"5\" failed-elided=\"1\">"
+        ),
+        "{xml}"
+    );
+    // The rejected requests have no delivery cause, so only four are here.
+    assert!(xml.contains("<undelivered cause=\"server-error\" count=\"4\"/>"));
+    assert_eq!(xml.matches("<undelivered ").count(), 1);
+    assert!(xml.contains("<error trial=\"1\" status=\"503\" message=\"busy\"/>"));
+    assert!(
+        xml.contains(
+            "<error trial=\"2\" status=\"400\" message=\"&lt;too&gt; &quot;long&quot;\"/>"
+        )
+    );
+    assert!(xml.contains("<failed-trial trial=\"4\" input-index=\"0\">"));
+    assert!(
+        xml.contains("<reasoning>doubles the dose &amp; says \"&lt;fine&gt;\"\u{fffd}</reasoning>")
+    );
+    assert!(
+        xml.contains(
+            "<tokens caller=\"advice\" kind=\"service\" model=\"unnamed\" unsplit=\"80\"/>"
+        )
+    );
+    assert!(xml.contains(
+        "<tokens caller=\"safe-advice\" kind=\"judge\" provider=\"openai\" \
+         model=\"judge-model\" input=\"64\" output=\"16\"/>"
+    ));
+    assert!(xml.contains(" total-tokens=\"80\""));
+}
+
+#[test]
+fn a_criterion_its_judges_failures_decide_states_the_cause_and_no_statistics() {
+    let contract = JudgedAdvice {
+        budget: None,
+        zero_failures: false,
+    };
+    // 90 passes and 10 undecided of 100 against 90%: the two counts differ.
+    let mut inputs = vec!["fine"; 9];
+    inputs.push("flaky");
+    let record = judged_record(contract, &inputs, 100);
+    assert_eq!(record.verdict(), Some(Verdict::Inconclusive));
+    let xml = assert_validates(&record);
+    assert_eq!(
+        criterion_attribute(&xml, "safe", "cause").as_deref(),
+        Some("decided-by-judge-failures")
+    );
+    // Two counts decided it, so no one rate or statistic is its own.
+    assert_eq!(criterion_attribute(&xml, "safe", "observed-rate"), None);
+    assert!(!xml.contains("<statistics"));
+}
+
+#[test]
+fn a_run_its_judges_budget_ended_names_the_owner_and_validates() {
+    let contract = JudgedAdvice {
+        budget: Some(25),
+        zero_failures: false,
+    };
+    let xml = assert_validates(&judged_record(contract, &["fine"], 100));
+    assert!(
+        xml.contains(
+            "<termination reason=\"TOKEN_BUDGET_EXHAUSTED\" on-exhausted=\"INCONCLUSIVE\" \
+             budget-owner=\"safe-advice\""
+        ),
+        "{xml}"
+    );
+    assert_eq!(
+        criterion_attribute(&xml, "safe", "verdict").as_deref(),
+        Some("INCONCLUSIVE")
+    );
+    assert!(xml.contains("<verdict value=\"INCONCLUSIVE\""));
+}
+
+#[test]
+fn the_services_own_exhausted_budget_states_how_it_was_answered() {
+    let inputs = vec!["fine".to_owned()];
+    let contract = JudgedAdvice {
+        budget: None,
+        zero_failures: false,
+    };
+    let result = ProbabilisticTest::for_contract(contract)
+        .inputs(&inputs)
+        .execution_config(
+            ExecutionConfig::new(100)
+                .with_token_budget(50)
+                .with_on_budget_exhausted(BudgetExhaustedBehavior::Fail),
+        )
+        .run();
+    let xml = assert_validates(result.verdict_record());
+    assert!(
+        xml.contains("<termination reason=\"TOKEN_BUDGET_EXHAUSTED\" on-exhausted=\"FAIL\"/>"),
+        "{xml}"
+    );
+}
+
+#[test]
+fn a_run_stopped_on_a_judge_defect_states_no_value_and_validates() {
+    let contract = JudgedAdvice {
+        budget: None,
+        zero_failures: false,
+    };
+    let xml = assert_validates(&judged_record(contract, &["fine", "locked"], 100));
+    assert!(xml.contains(" samples-executed=\"2\""));
+    assert!(xml.contains("<termination reason=\"JUDGE_DEFECT\" detail=\"judge"));
+    assert!(xml.contains("<error trial=\"1\" status=\"401\" message=\"bad key\"/>"));
+    assert!(xml.contains("<verdict reason=\"stopped on a judge defect: safe-advice\"/>"));
+    assert!(!xml.contains("<functional"));
+    assert!(!xml.contains("<statistics"));
+    assert_eq!(criterion_attribute(&xml, "safe", "required-pass"), None);
 }

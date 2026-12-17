@@ -12,6 +12,47 @@ use crate::criteria::result::{
     CriterionOutcome, CriterionSampleResult, JudgeCheck, JudgeCheckOutcome,
 };
 use crate::judging::Judgement;
+use serde::Serialize;
+
+/// How many of a judge's errors, and how many of the trials it failed, a
+/// run keeps in full; the rest are counted.
+const JUDGE_EXAMPLES: usize = 3;
+
+/// Where a sample stands in its run: its trial number and its input's
+/// position in the run's input list, both from zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrialPosition {
+    /// The trial number.
+    pub trial: u32,
+    /// The input's position in the input list.
+    pub input_index: u32,
+}
+
+/// One judge request that brought no judgement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JudgeError {
+    /// The trial it was made for.
+    pub trial: u32,
+    /// The HTTP status the provider answered, where there was one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// What went wrong.
+    pub message: String,
+}
+
+/// One trial a judge failed, with its reasoning, so that a reader can tell
+/// a failing service from an erring judge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JudgeFailedTrial {
+    /// The trial.
+    pub trial: u32,
+    /// The position of the trial's input in the run's input list.
+    pub input_index: u32,
+    /// The judge's explanation.
+    pub reasoning: String,
+}
 
 /// Running tally of one judge's checks on one criterion across a sampling.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +65,8 @@ pub struct JudgeCounts {
     undelivered: BTreeMap<String, u32>,
     skipped: u32,
     attempts: u64,
+    errors: Vec<JudgeError>,
+    failed_trials: Vec<JudgeFailedTrial>,
 }
 
 impl JudgeCounts {
@@ -37,20 +80,38 @@ impl JudgeCounts {
             undelivered: BTreeMap::new(),
             skipped: 0,
             attempts: 0,
+            errors: Vec::new(),
+            failed_trials: Vec::new(),
         }
     }
 
-    fn record(&mut self, check: &JudgeCheck) {
+    fn record(&mut self, check: &JudgeCheck, position: TrialPosition) {
         self.attempts += u64::from(check.attempts());
         match check.outcome() {
             JudgeCheckOutcome::Judged(Judgement::Pass { .. }) => self.pass += 1,
-            JudgeCheckOutcome::Judged(Judgement::Fail { .. }) => self.fail += 1,
+            JudgeCheckOutcome::Judged(Judgement::Fail { explanation }) => {
+                self.fail += 1;
+                if self.failed_trials.len() < JUDGE_EXAMPLES {
+                    self.failed_trials.push(JudgeFailedTrial {
+                        trial: position.trial,
+                        input_index: position.input_index,
+                        reasoning: explanation.clone(),
+                    });
+                }
+            }
             JudgeCheckOutcome::Judged(Judgement::CannotJudge { .. }) => self.cannot_judge += 1,
             JudgeCheckOutcome::Undelivered(undelivered) => {
                 *self
                     .undelivered
                     .entry(undelivered.cause_label())
                     .or_insert(0) += 1;
+                if self.errors.len() < JUDGE_EXAMPLES {
+                    self.errors.push(JudgeError {
+                        trial: position.trial,
+                        status: undelivered.status(),
+                        message: undelivered.message().to_owned(),
+                    });
+                }
             }
             JudgeCheckOutcome::Skipped => self.skipped += 1,
         }
@@ -111,6 +172,18 @@ impl JudgeCounts {
     pub const fn attempts(&self) -> u64 {
         self.attempts
     }
+
+    /// The first requests that brought no judgement, in trial order.
+    #[must_use]
+    pub fn errors(&self) -> &[JudgeError] {
+        &self.errors
+    }
+
+    /// The first trials the judge failed, in trial order.
+    #[must_use]
+    pub fn failed_trials(&self) -> &[JudgeFailedTrial] {
+        &self.failed_trials
+    }
 }
 
 /// Running pass/fail tally for a single criterion across a sampling.
@@ -140,7 +213,7 @@ impl CriterionCounts {
     /// Folds one sample's result for this criterion into the tally, tallying
     /// every violation by the violating check's name and every judge's check
     /// under its judge.
-    fn record(&mut self, result: &CriterionSampleResult) {
+    fn record(&mut self, result: &CriterionSampleResult, position: TrialPosition) {
         match result.outcome() {
             CriterionOutcome::Pass => self.pass += 1,
             CriterionOutcome::Fail => self.fail += 1,
@@ -153,7 +226,7 @@ impl CriterionCounts {
                 .or_insert(0) += 1;
         }
         for check in result.judge_checks() {
-            let position = self
+            let index = self
                 .judges
                 .iter()
                 .position(|known| known.judge == check.judge())
@@ -161,7 +234,7 @@ impl CriterionCounts {
                     self.judges.push(JudgeCounts::new(check));
                     self.judges.len() - 1
                 });
-            self.judges[position].record(check);
+            self.judges[index].record(check, position);
         }
     }
 
@@ -242,7 +315,7 @@ impl CriteriaCounts {
 
     /// Folds one sample's per-criterion results into the running tallies.
     /// Criteria are created on first appearance, preserving evaluation order.
-    pub fn record_sample(&mut self, results: &[CriterionSampleResult]) {
+    pub fn record_sample(&mut self, results: &[CriterionSampleResult], position: TrialPosition) {
         for result in results {
             let idx = self
                 .index
@@ -255,7 +328,7 @@ impl CriteriaCounts {
                     self.index.insert(result.criterion().to_string(), idx);
                     idx
                 });
-            self.counts[idx].record(result);
+            self.counts[idx].record(result, position);
         }
     }
 
@@ -278,6 +351,11 @@ mod tests {
     use crate::judging::{DeliveryCause, Undelivered};
     use crate::model::ContractViolation;
 
+    const TRIAL: TrialPosition = TrialPosition {
+        trial: 0,
+        input_index: 0,
+    };
+
     fn judged(outcome: JudgeCheckOutcome, attempts: u32) -> JudgeCheck {
         JudgeCheck::new("j".into(), "abc".into(), outcome, attempts)
     }
@@ -285,14 +363,17 @@ mod tests {
     #[test]
     fn a_second_failing_check_is_counted() {
         let mut counts = CriteriaCounts::new();
-        counts.record_sample(&[CriterionSampleResult::of(
-            "a".into(),
-            vec![
-                ContractViolation::new("first", "x"),
-                ContractViolation::new("second", "y"),
-            ],
-            vec![],
-        )]);
+        counts.record_sample(
+            &[CriterionSampleResult::of(
+                "a".into(),
+                vec![
+                    ContractViolation::new("first", "x"),
+                    ContractViolation::new("second", "y"),
+                ],
+                vec![],
+            )],
+            TRIAL,
+        );
         let a = counts.get("a").unwrap();
         assert_eq!(a.fail(), 1);
         assert_eq!(a.failure_distribution().get("first"), Some(&1));
@@ -302,15 +383,18 @@ mod tests {
     #[test]
     fn undecided_trials_are_counted_apart_from_the_decided() {
         let mut counts = CriteriaCounts::new();
-        counts.record_sample(&[pass("a")]);
-        counts.record_sample(&[CriterionSampleResult::of(
-            "a".into(),
-            vec![],
-            vec![judged(
-                JudgeCheckOutcome::Judged(Judgement::cannot_judge("?")),
-                1,
+        counts.record_sample(&[pass("a")], TRIAL);
+        counts.record_sample(
+            &[CriterionSampleResult::of(
+                "a".into(),
+                vec![],
+                vec![judged(
+                    JudgeCheckOutcome::Judged(Judgement::cannot_judge("?")),
+                    1,
+                )],
             )],
-        )]);
+            TRIAL,
+        );
         let a = counts.get("a").unwrap();
         assert_eq!((a.pass(), a.fail(), a.undecided()), (1, 0, 1));
         assert_eq!((a.total(), a.trials()), (1, 2));
@@ -335,7 +419,10 @@ mod tests {
             ),
             judged(JudgeCheckOutcome::Skipped, 0),
         ] {
-            counts.record_sample(&[CriterionSampleResult::of("a".into(), vec![], vec![check])]);
+            counts.record_sample(
+                &[CriterionSampleResult::of("a".into(), vec![], vec![check])],
+                TRIAL,
+            );
         }
         let j = &counts.get("a").unwrap().judges()[0];
         assert_eq!((j.judge(), j.fingerprint()), ("j", "abc"));
@@ -360,10 +447,10 @@ mod tests {
     #[test]
     fn tallies_failure_reasons_per_criterion() {
         let mut counts = CriteriaCounts::new();
-        counts.record_sample(&[fail_with("a", "empty")]);
-        counts.record_sample(&[fail_with("a", "empty")]);
-        counts.record_sample(&[fail_with("a", "transform")]);
-        counts.record_sample(&[pass("a")]);
+        counts.record_sample(&[fail_with("a", "empty")], TRIAL);
+        counts.record_sample(&[fail_with("a", "empty")], TRIAL);
+        counts.record_sample(&[fail_with("a", "transform")], TRIAL);
+        counts.record_sample(&[pass("a")], TRIAL);
 
         let dist = counts.get("a").unwrap().failure_distribution();
         assert_eq!(dist.get("empty"), Some(&2));
@@ -374,7 +461,7 @@ mod tests {
     #[test]
     fn clean_passes_leave_an_empty_distribution() {
         let mut counts = CriteriaCounts::new();
-        counts.record_sample(&[pass("a")]);
+        counts.record_sample(&[pass("a")], TRIAL);
         assert!(counts.get("a").unwrap().failure_distribution().is_empty());
     }
 
@@ -382,9 +469,9 @@ mod tests {
     fn tallies_pass_and_fail_per_criterion() {
         let mut counts = CriteriaCounts::new();
         // Two criteria; "a" passes twice and fails once, "b" passes once.
-        counts.record_sample(&[pass("a"), pass("b")]);
-        counts.record_sample(&[pass("a"), fail("b")]);
-        counts.record_sample(&[fail("a"), fail("b")]);
+        counts.record_sample(&[pass("a"), pass("b")], TRIAL);
+        counts.record_sample(&[pass("a"), fail("b")], TRIAL);
+        counts.record_sample(&[fail("a"), fail("b")], TRIAL);
 
         let a = counts.get("a").unwrap();
         assert_eq!((a.pass(), a.fail(), a.total()), (2, 1, 3));
@@ -397,8 +484,8 @@ mod tests {
     #[test]
     fn preserves_first_seen_order() {
         let mut counts = CriteriaCounts::new();
-        counts.record_sample(&[pass("first"), pass("second")]);
-        counts.record_sample(&[pass("second"), pass("first")]);
+        counts.record_sample(&[pass("first"), pass("second")], TRIAL);
+        counts.record_sample(&[pass("second"), pass("first")], TRIAL);
 
         let order: Vec<&str> = counts
             .per_criterion()

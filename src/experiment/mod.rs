@@ -18,7 +18,7 @@ mod optimize;
 pub(crate) use engine::sample_contract;
 pub use engine::{
     ContractExecutionResult, ExecutionEngine, ExecutionResult, SampleAbort, SampleEvaluation,
-    judge_budgets,
+    StoppedRun, judge_budgets,
 };
 pub use explore::{ConfigResult, ExploreExperiment, ExploreResult};
 pub use judgement::{JudgementState, NormativeJudgement};

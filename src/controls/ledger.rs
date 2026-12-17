@@ -1,5 +1,7 @@
 //! The token ledger: every model call recorded once, by caller and by model.
 
+use crate::model::{TokenCallerKind, TokenRow};
+
 /// The tokens one model call consumed, and the model that consumed them.
 ///
 /// A language-model call states its model and its input and output counts
@@ -199,6 +201,29 @@ impl TokenLedger {
     #[must_use]
     pub fn rows(&self) -> &[LedgerRow] {
         &self.rows
+    }
+
+    /// The rows as run records state them, for callers of one kind.
+    #[must_use]
+    pub fn token_rows(&self, kind: TokenCallerKind) -> Vec<TokenRow> {
+        self.rows
+            .iter()
+            .map(|row| {
+                let split = row.model.is_some();
+                TokenRow {
+                    caller: row.caller.clone(),
+                    kind,
+                    provider: row.model.as_ref().map(|model| model.provider.clone()),
+                    model: row
+                        .model
+                        .as_ref()
+                        .map_or_else(|| TokenRow::UNNAMED.to_owned(), |model| model.model.clone()),
+                    input: split.then_some(row.input),
+                    output: split.then_some(row.output),
+                    unsplit: (!split).then_some(row.unsplit),
+                }
+            })
+            .collect()
     }
 
     /// Every token recorded against `caller`.

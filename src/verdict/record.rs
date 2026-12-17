@@ -4,8 +4,8 @@ use serde::Serialize;
 
 use crate::latency::{LatencyDimension, LatencyEvaluation};
 use crate::model::{
-    ExecutionSummary, ExpirationInfo, PacingSummary, TestIdentity, TestIntent, ThresholdOrigin,
-    Warning,
+    ExecutionSummary, ExpirationInfo, PacingSummary, TerminationReason, TestIdentity, TestIntent,
+    ThresholdOrigin, Warning,
 };
 use crate::statistics::decision::{
     ComplianceDecision, Envelopes, RegressionDecision, SmokeComplianceDecision, Trigger,
@@ -95,6 +95,7 @@ impl VerdictRecord {
         VerdictRecordBuilder {
             identity,
             verdict: Some(verdict),
+            stopped_on: None,
             configuration_errors: Vec::new(),
             triggering: Vec::new(),
             intent,
@@ -135,6 +136,7 @@ impl VerdictRecord {
         VerdictRecordBuilder {
             identity,
             verdict: None,
+            stopped_on: None,
             configuration_errors: crate::statistics::rules::ordered_configuration_errors(errors),
             triggering: Vec::new(),
             intent,
@@ -153,6 +155,31 @@ impl VerdictRecord {
         }
     }
 
+    /// Starts building the record of a run stopped because the judge named
+    /// `judge` could not be used as configured: it states what had been
+    /// counted and no verdict. The stop is neither INCONCLUSIVE nor a
+    /// failure of the service.
+    #[must_use]
+    pub fn stopped_on_judge_defect(
+        identity: TestIdentity,
+        intent: TestIntent,
+        execution: ExecutionSummary,
+        functional_assessment: FunctionalAssessment,
+        judge: &str,
+    ) -> VerdictRecordBuilder {
+        VerdictRecordBuilder {
+            verdict: None,
+            stopped_on: Some(judge.to_owned()),
+            ..Self::builder(
+                identity,
+                Verdict::Inconclusive,
+                intent,
+                execution,
+                functional_assessment,
+            )
+        }
+    }
+
     /// The test/experiment identity.
     #[must_use]
     pub const fn identity(&self) -> &TestIdentity {
@@ -166,14 +193,15 @@ impl VerdictRecord {
     }
 
     /// The overall test verdict `V_test`; `None` when the configuration was
-    /// refused before any sample ran.
+    /// refused before any sample ran, or the run was stopped because a judge
+    /// could not be used.
     #[must_use]
     pub const fn verdict(&self) -> Option<Verdict> {
         self.verdict
     }
 
     /// Every configuration error that refused the run, in the fixed order;
-    /// empty for a run that was decided.
+    /// empty for a run that started.
     #[must_use]
     pub fn configuration_errors(&self) -> &[ConfigurationError] {
         &self.configuration_errors
@@ -182,7 +210,29 @@ impl VerdictRecord {
     /// Whether the configuration was refused before any sample ran.
     #[must_use]
     pub const fn is_refused(&self) -> bool {
-        self.verdict.is_none()
+        self.verdict.is_none() && !self.is_stopped_on_judge_defect()
+    }
+
+    /// Whether the run was stopped because a judge could not be used as
+    /// configured: a fault in the test's own machinery, so there is no
+    /// verdict.
+    #[must_use]
+    pub const fn is_stopped_on_judge_defect(&self) -> bool {
+        matches!(
+            self.execution.termination().reason(),
+            TerminationReason::JudgeDefect
+        )
+    }
+
+    /// What stands where a verdict would, for a record without one:
+    /// `REFUSED` for a refused configuration, `STOPPED` for a run stopped
+    /// on a judge's defect.
+    pub(crate) const fn without_verdict(&self) -> &'static str {
+        if self.is_refused() {
+            "REFUSED"
+        } else {
+            "STOPPED"
+        }
     }
 
     /// For a FAIL or an INCONCLUSIVE, the functional criteria and latency
@@ -362,7 +412,7 @@ impl VerdictRecord {
     /// is not PASS.
     // mavai-ref: JVI-Y3710A7 — do not remove (resolves in mavai-orchestrator)
     pub fn assert_contract(&self) {
-        self.assert_not_refused();
+        self.assert_decided();
         if let Some(failure) = self.functional_failure() {
             panic!("{failure}{}", self.advisory_context());
         }
@@ -382,7 +432,7 @@ impl VerdictRecord {
     /// did not pass.
     // mavai-ref: JVI-Y3710A7 — do not remove (resolves in mavai-orchestrator)
     pub fn assert_latency(&self) {
-        self.assert_not_refused();
+        self.assert_decided();
         if let Some(failure) = self.latency_failure() {
             panic!("{failure}{}", self.advisory_context());
         }
@@ -397,7 +447,7 @@ impl VerdictRecord {
     /// or when an enforced dimension did not pass.
     // mavai-ref: JVI-Y3710A7 — do not remove (resolves in mavai-orchestrator)
     pub fn assert_all(&self) {
-        self.assert_not_refused();
+        self.assert_decided();
         let failures: Vec<String> = self
             .functional_failure()
             .into_iter()
@@ -411,8 +461,17 @@ impl VerdictRecord {
         );
     }
 
-    /// Panics with the configuration errors when the run was refused.
-    fn assert_not_refused(&self) {
+    /// Panics when there is no verdict: with the configuration errors when
+    /// the run was refused, or with the judge when one stopped it.
+    fn assert_decided(&self) {
+        assert!(
+            !self.is_stopped_on_judge_defect(),
+            "{}; the run stopped with no verdict",
+            self.execution
+                .termination()
+                .detail()
+                .unwrap_or(&self.verdict_reason)
+        );
         assert!(
             !self.is_refused(),
             "configuration refused before any sample ran: {}",
@@ -475,6 +534,7 @@ impl VerdictRecord {
 pub struct VerdictRecordBuilder {
     identity: TestIdentity,
     verdict: Option<Verdict>,
+    stopped_on: Option<String>,
     configuration_errors: Vec<ConfigurationError>,
     triggering: Vec<Trigger>,
     intent: TestIntent,
@@ -578,7 +638,12 @@ impl VerdictRecordBuilder {
     #[must_use]
     pub fn build(self) -> VerdictRecord {
         let verdict_reason = self.verdict.map_or_else(
-            || refusal_reason(&self.configuration_errors),
+            || {
+                self.stopped_on.as_ref().map_or_else(
+                    || refusal_reason(&self.configuration_errors),
+                    |judge| format!("stopped on a judge defect: {judge}"),
+                )
+            },
             |verdict| {
                 derive_verdict_reason(
                     verdict,
@@ -1374,7 +1439,7 @@ mod tests {
     use super::*;
     use crate::latency::resolver::ThresholdProvenance;
     use crate::latency::{EvaluationStatus, Percentile};
-    use crate::model::{CostSummary, TerminationInfo, TerminationReason};
+    use crate::model::{CostSummary, TerminationInfo};
     use crate::statistics::decision::DimensionDecisions;
     use std::time::Duration;
 

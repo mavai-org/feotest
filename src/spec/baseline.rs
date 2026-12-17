@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::model::TokenRow;
+
 /// A baseline specification produced by a measure experiment.
 ///
 /// Contains all data needed to derive a threshold for probabilistic testing:
@@ -76,7 +78,7 @@ pub struct BaselineSpec {
     clippy::trivially_copy_pass_by_ref,
     reason = "serde's skip_serializing_if passes the field by reference"
 )]
-const fn is_zero(n: &u32) -> bool {
+pub(crate) const fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
@@ -93,6 +95,11 @@ pub struct ExecutionBlock {
     /// Why execution terminated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub termination_reason: Option<String>,
+
+    /// The judge whose budget ran out, when one ended the run. Absent, an
+    /// exhausted budget was the service under test's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_owner: Option<String>,
 }
 
 /// Derived requirements within a baseline spec.
@@ -298,6 +305,11 @@ pub struct CostBlock {
 
     /// Average tokens per sample.
     pub avg_tokens_per_sample: u64,
+
+    /// The token ledger, a row per caller and model. A judge's tokens are
+    /// here and in no other figure.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<TokenRow>,
 }
 
 /// Errors that can occur when loading a baseline spec from YAML.
@@ -469,6 +481,7 @@ mod tests {
                 samples_planned: 1000,
                 samples_executed: 1000,
                 termination_reason: Some("COMPLETED".to_string()),
+                budget_owner: None,
             },
             RequirementsBlock {
                 min_pass_rate: 0.7512,

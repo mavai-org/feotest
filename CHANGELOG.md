@@ -52,10 +52,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   budget (`Judge::token_budget`, set on a language-model judge with
   `token_budget`); before each sample the run stops if one is spent, the
   termination names the judge (`TerminationInfo::budget_owner`), and the
-  verdict is INCONCLUSIVE with the warning `JUDGE_BUDGET_EXHAUSTED`.
+  verdict, like every criterion's, is INCONCLUSIVE with the warning
+  `JUDGE_BUDGET_EXHAUSTED`: nothing is decided at the truncated count.
 - **A judge that cannot be used stops the run naming the judge**
   (`JudgeDefect`): "judge '<name>' cannot be used as configured: <error>;
-  the run stopped".
+  the run stopped". A probabilistic test then returns a record of what it
+  had counted, with the termination reason `JUDGE_DEFECT` and no verdict
+  (`VerdictRecord::is_stopped_on_judge_defect`), as a refused configuration
+  does; `passed()` is false and every assertion on the record panics naming
+  the judge. `VerdictRecord::is_refused` is true of a refused configuration
+  only. An experiment panics. `Defect` carries the HTTP status where there
+  was one.
+- **The verdict record states what each judge did.** `CriterionRow::judges`
+  has one `JudgeActivity` per judge the criterion names: its counts, its
+  undelivered judgements by cause, the retries it used where it declares
+  any, the first three errors, and its reasoning on the first three trials
+  it failed, each with the count left out. `CostSummary::tokens` has a row
+  per caller and model, the service's and the judges' told apart.
 - A service's recorded duration is its invocation alone: a judge's time is
   never in it.
 - **A judge is part of a run's identity.** Each judge a contract's criteria
@@ -72,6 +85,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Verdict XML moves to schema 1.12**, which is additive: a record without
+  a judge changes only in its version, its `<tokens>` rows and, when its own
+  budget ended the run, `on-exhausted`. A `<criterion>` states its
+  `undecided` trials, the `cause` `decided-by-judge-failures` and one
+  `<judge>` per judge; `<cost>` has a `<tokens>` row per caller and model;
+  `<termination>` states `budget-owner`, `on-exhausted` and the reason
+  `JUDGE_DEFECT`. A criterion with undecided trials states no
+  `observed-rate`, and its record no `<statistics>` of it, since two counts
+  decided it. Characters XML cannot carry are replaced in the XML and JUnit
+  output.
+- The baseline, explore and optimize files state the token rows
+  (`cost.tokens`) and the judge whose budget ended the run
+  (`execution.budgetOwner`); the explore and optimize files also state each
+  criterion's `undecided` trials. Each is absent when there is nothing to
+  state.
+- `ExecutionEngine::run_contract` returns `Err(StoppedRun)`, which carries
+  the `SampleAbort` and what the run had counted.
 - **Verdict XML moves to schema 1.11**, and a zero-failures criterion is
   never presented as a rate or a threshold (Statistical Companion §1.4.5).
   Its `<criterion>` row states `mode="observational"` and its counts alone,
@@ -92,6 +122,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Conformance
 
+- The vendored oracle catches up to mavai-R **v0.17.1**, with the verdict
+  schema 1.12, the explore and optimize schemas, and the informational
+  `judged_criterion_verdict` suite. Twenty-four of its 26 cases are asserted
+  in full, its verdict and matching cases through the production path. The
+  other two need optional checks, which feotest does not have, so the suite
+  stays outside the committed scope and is still reported as unaddressed.
 - The vendored oracle catches up to mavai-R **v0.16.3**, whose manifest
   changes only its fixture version, and vendors the informational
   `criterion_verdict_observational` suite: its zero-failures cases run

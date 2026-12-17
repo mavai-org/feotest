@@ -74,8 +74,9 @@ impl ConsoleRenderer {
             |verdict: Option<Verdict>| records.iter().filter(|r| r.verdict() == verdict).count();
         let pass = count(Some(Verdict::Pass));
         let fail = count(Some(Verdict::Fail));
-        let refused = count(None);
-        let inconclusive = total - pass - fail - refused;
+        let refused = records.iter().filter(|r| r.is_refused()).count();
+        let stopped = count(None) - refused;
+        let inconclusive = total - pass - fail - refused - stopped;
 
         write!(
             writer,
@@ -83,6 +84,9 @@ impl ConsoleRenderer {
         )?;
         if refused > 0 {
             write!(writer, ", {refused} refused")?;
+        }
+        if stopped > 0 {
+            write!(writer, ", {stopped} stopped")?;
         }
         writeln!(writer, " ({:.1}s)", duration.as_secs_f64())
     }
@@ -115,7 +119,7 @@ impl ConsoleRenderer {
             Some(Verdict::Pass) => "PASS",
             Some(Verdict::Fail) => "FAIL",
             Some(Verdict::Inconclusive) => "INCONCLUSIVE",
-            None => "REFUSED",
+            None => record.without_verdict(),
         };
 
         let title = format!(

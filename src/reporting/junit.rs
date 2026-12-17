@@ -6,6 +6,7 @@
 use std::io::Write;
 use std::path::Path;
 
+use crate::reporting::verdict_xml::xml_text;
 use crate::verdict::{Verdict, VerdictRecord};
 
 /// Writes verdict records as `JUnit` XML.
@@ -130,7 +131,7 @@ impl JunitXmlWriter {
             "Verdict: {}",
             verdict
                 .verdict()
-                .map_or_else(|| "REFUSED".to_owned(), |v| v.to_string())
+                .map_or_else(|| verdict.without_verdict().to_owned(), |v| v.to_string())
         ));
         lines.push(format!("Methodology: {}", verdict.methodology_version()));
         lines.push(format!("Intent: {}", verdict.intent()));
@@ -203,7 +204,8 @@ impl JunitXmlWriter {
 
 /// Escapes special XML characters.
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
+    xml_text(s)
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")

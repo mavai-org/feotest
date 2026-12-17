@@ -152,6 +152,7 @@
     <xsl:variable name="verdict-value">
       <xsl:choose>
         <xsl:when test="v:verdict/@configuration-error">REFUSED</xsl:when>
+        <xsl:when test="not(v:verdict/@value)">STOPPED</xsl:when>
         <xsl:otherwise><xsl:value-of select="v:verdict/@value"/></xsl:otherwise>
       </xsl:choose>
     </xsl:variable>
@@ -262,6 +263,11 @@
         <xsl:when test="v:verdict/@configuration-error">
           <xsl:text>REFUSED (</xsl:text>
           <xsl:value-of select="v:verdict/@configuration-error"/>
+          <xsl:text>)</xsl:text>
+        </xsl:when>
+        <xsl:when test="not(v:verdict/@value)">
+          <xsl:text>STOPPED (</xsl:text>
+          <xsl:value-of select="v:termination/@reason"/>
           <xsl:text>)</xsl:text>
         </xsl:when>
         <xsl:otherwise><xsl:value-of select="v:verdict/@value"/></xsl:otherwise>

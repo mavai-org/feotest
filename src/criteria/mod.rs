@@ -47,7 +47,9 @@ pub use builder::{
     Constrained, CriterionBuild, EmpiricalCriterion, MatchingBuild, NormativeCriterion, Open,
     TransformingBuild,
 };
-pub use counts::{CriteriaCounts, CriterionCounts, JudgeCounts};
+pub use counts::{
+    CriteriaCounts, CriterionCounts, JudgeCounts, JudgeError, JudgeFailedTrial, TrialPosition,
+};
 pub use criterion::{Criterion, CriterionTarget, Sample};
 pub use judged::{InputCheck, JudgedPart, Judging, RubricSource};
 pub use result::{CriterionOutcome, CriterionSampleResult, JudgeCheck, JudgeCheckOutcome};
@@ -202,6 +204,15 @@ impl<O: 'static> Criteria<O> {
             .iter()
             .map(|c| (c.name(), c.target()))
             .collect()
+    }
+
+    /// The judges of the criterion named `name`, in declaration order;
+    /// empty for a name no criterion carries.
+    pub(crate) fn judges_of(&self, name: &str) -> &[Arc<dyn Judge>] {
+        self.criteria
+            .iter()
+            .find(|c| c.name() == name)
+            .map_or(&[], Criterion::judges)
     }
 
     /// The confidence level a criterion declared for its own decision, if

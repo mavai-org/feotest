@@ -46,6 +46,12 @@ pub fn render(
         return Ok(());
     }
 
+    if record.is_stopped_on_judge_defect() {
+        write_stop(record, writer)?;
+        write_bottom_border(writer)?;
+        return Ok(());
+    }
+
     // Feasibility warning (conditional)
     if has_feasibility_warning(record) {
         write_feasibility_warning(record, writer)?;
@@ -77,13 +83,14 @@ pub fn render(
     Ok(())
 }
 
-/// The verdict's label, `REFUSED` for a refused configuration.
+/// The verdict's label; `REFUSED` for a refused configuration, `STOPPED`
+/// for a run stopped on a judge's defect.
 const fn verdict_label(record: &VerdictRecord) -> &'static str {
     match record.verdict() {
         Some(Verdict::Pass) => "PASS",
         Some(Verdict::Fail) => "FAIL",
         Some(Verdict::Inconclusive) => "INCONCLUSIVE",
-        None => "REFUSED",
+        None => record.without_verdict(),
     }
 }
 
@@ -103,7 +110,10 @@ pub fn render_verdict_line(record: &VerdictRecord, writer: &mut dyn fmt::Write) 
         .unwrap_or_else(|| record.identity().service_contract_id());
     let verdict = verdict_label(record);
 
-    let Some(func) = record.functional_summary() else {
+    let Some(func) = record
+        .functional_summary()
+        .filter(|_| record.verdict().is_some())
+    else {
         return write!(
             writer,
             "feotest: {name} \u{2014} {verdict} ({})",
@@ -251,6 +261,28 @@ fn write_refusal(record: &VerdictRecord, w: &mut dyn fmt::Write) -> fmt::Result 
         w,
         "No sample ran and there is no verdict: the configuration was refused whole \
          before the run.",
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Stop on a judge's defect
+// ---------------------------------------------------------------------------
+
+fn write_stop(record: &VerdictRecord, w: &mut dyn fmt::Write) -> fmt::Result {
+    write_line(w, "RUN STOPPED")?;
+    if let Some(detail) = record.execution().termination().detail() {
+        write_blank_line(w)?;
+        write_wrapped(w, detail)?;
+    }
+    write_blank_line(w)?;
+    write_wrapped(
+        w,
+        &format!(
+            "The run stopped on sample {} of {} and there is no verdict: this is a fault \
+             in the test's own machinery, not a finding about the service.",
+            record.execution().samples_executed(),
+            record.execution().samples_planned()
+        ),
     )
 }
 

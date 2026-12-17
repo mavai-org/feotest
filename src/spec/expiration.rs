@@ -111,6 +111,7 @@ mod tests {
                 samples_planned: 100,
                 samples_executed: 100,
                 termination_reason: None,
+                budget_owner: None,
             },
             RequirementsBlock { min_pass_rate: 0.9 },
             StatisticsBlock {

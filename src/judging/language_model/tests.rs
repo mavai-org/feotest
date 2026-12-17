@@ -217,8 +217,7 @@ fn a_rejection_before_the_first_answer_stops_the_run() {
     let server = Server::start(vec![Reply::raw(400, "temperature not supported")]);
     let judge = against(&server, safe_advice());
     let message = defect(ask(&judge).0);
-    assert!(message.contains("judge 'safe-advice' cannot be used as configured"));
-    assert!(message.contains("temperature not supported"));
+    assert!(message.contains("returned HTTP 400: temperature not supported"));
 }
 
 #[test]

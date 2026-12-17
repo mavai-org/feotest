@@ -10,6 +10,7 @@ use serde::ser::SerializeMap;
 
 use crate::statistics::decision::structural_composite;
 use crate::statistics::rules::EnforcementMode;
+use crate::verdict::JudgeActivity;
 use crate::verdict::StatisticalAnalysis;
 use crate::verdict::Verdict;
 
@@ -80,6 +81,8 @@ pub struct CriterionRow {
     undecided: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    judges: Vec<JudgeActivity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     statistical_analysis: Option<StatisticalAnalysis>,
     verdict: Verdict,
@@ -138,6 +141,7 @@ impl CriterionRow {
             failure_distribution,
             undecided: 0,
             cause: None,
+            judges: Vec::new(),
             statistical_analysis,
             verdict,
         }
@@ -157,6 +161,13 @@ impl CriterionRow {
             0.0
         };
         self.cause = decided_by_judge_failures.then_some(DECIDED_BY_JUDGE_FAILURES);
+        self
+    }
+
+    /// The same row with what each judge the criterion names did.
+    #[must_use]
+    pub fn with_judges(mut self, judges: Vec<JudgeActivity>) -> Self {
+        self.judges = judges;
         self
     }
 
@@ -224,6 +235,12 @@ impl CriterionRow {
     #[must_use]
     pub const fn cause(&self) -> Option<&'static str> {
         self.cause
+    }
+
+    /// What each judge the criterion names did, in declaration order.
+    #[must_use]
+    pub fn judges(&self) -> &[JudgeActivity] {
+        &self.judges
     }
 
     /// The denominator: every in-scope trial (`pass + fail + undecided`).

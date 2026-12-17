@@ -785,18 +785,18 @@ A verdict record contains:
 |---|---|
 | `identity` | Service contract ID and test name |
 | `methodology_version` | The Statistical Companion methodology whose rules decided it (1.7.1) |
-| `verdict` | Pass, Fail, or Inconclusive — the test verdict over the enforced dimensions (Pass when none is enforced); absent when the configuration was refused |
+| `verdict` | Pass, Fail, or Inconclusive — the test verdict over the enforced dimensions (Pass when none is enforced); absent when the configuration was refused or a judge could not be used |
 | `configuration_errors` | For a refused configuration: every applicable error, in order |
 | `triggering` | The criteria and latency constraints of the enforced dimensions that decided a Fail or an Inconclusive |
 | `intent` | Verification or Smoke |
-| `execution` | Samples planned/executed, successes, failures, cost |
-| `functional_assessment` | One row per criterion — its mode (a zero-failures criterion is observational), pass rate, failure distribution, the rule that decided it — their composite, and whether the dimension was enforced or advisory |
+| `execution` | Samples planned/executed, successes, failures, cost with a token row per caller and model, why the run ended |
+| `functional_assessment` | One row per criterion — its mode (a zero-failures criterion is observational), pass rate, failure distribution, the rule that decided it, the trials its judges left undecided and what each judge did — their composite, and whether the dimension was enforced or advisory |
 | `statistical_analysis` | The rule, its evidence (cutoff, smallest passing count, or under smoke the required pass and the p-value), threshold, confidence; the Wilson bound as descriptive context |
 | `latency` | Each latency evaluation with its rule, the latency verdict, and whether the dimension was enforced or advisory |
 | `spec_provenance` | Baseline filename, threshold origin, contract reference |
 | `warnings` | Smoke caveats, latency planning warnings, etc. |
 
-Records are written as verdict XML **1.11**, the family's interchange schema
+Records are written as verdict XML **1.12**, the family's interchange schema
 for methodology 1.7.1, which states each dimension's mode (`enforced` or
 `advisory`) and names the smoke rules, with each smoke criterion's required
 pass and p-value. A zero-failures criterion's row states
@@ -806,6 +806,25 @@ first criterion a rule decided, and a test whose criteria are all
 zero-failures carries no `<statistics>`, discloses its sample count without a
 sizing approach, and states the origin it declared (`UNSPECIFIED` unless it
 is SLA, SLO or policy).
+
+**Judged criteria in the record.** A criterion that names judges states, for
+each one, how many trials it passed, failed, could not judge, received no
+judgement for and was not asked about; the first three requests that failed,
+with their messages; and its reasoning on the first three trials it failed, so
+that you can tell a failing service from an erring judge. Counts beyond the
+three are stated. The judge's tokens are rows of the cost and are in no other
+token figure.
+
+Two things a judge can do end a run early, and neither is held against the
+service:
+
+- **Its token budget runs out.** The termination names the judge as the
+  budget's owner, and every criterion and the test are INCONCLUSIVE.
+- **It cannot be used as configured**, as with a wrong key or an unknown model.
+  The record's termination reason is `JUDGE_DEFECT`, it states what had been
+  counted, and it has no verdict. `passed()` is false, and an assertion on the
+  record panics naming the judge and the provider's message. An experiment
+  panics at once.
 
 ### JUnit XML output
 

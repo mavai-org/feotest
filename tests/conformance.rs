@@ -38,24 +38,29 @@
 //! cases of the informational `criterion_verdict_observational` suite run
 //! through the production path too; the suite sits outside the committed
 //! scope, since its `r_obs` diagnostic and its `statement` wording are not
-//! computed here.
+//! computed here. The informational `judged_criterion_verdict` suite is run
+//! the same way, through judged criteria; it too sits outside the committed
+//! scope, since feotest has no optional checks for two of its cases to use.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use md5::Digest;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use feotest::controls::ExecutionConfig;
-use feotest::criteria::{Criteria, Criterion};
+use feotest::controls::{ExecutionConfig, TokenLedger};
+use feotest::criteria::{Criteria, Criterion, CriterionOutcome, JudgeCheckOutcome, Sample};
 use feotest::experiment::MeasureExperiment;
-use feotest::model::{ContractViolation, TestIntent, ThresholdOrigin};
+use feotest::judging::{Judge, JudgeFailure, JudgeRequest, Judged, Judgement};
+use feotest::model::{ContractViolation, DeliveryCause, TestIntent, ThresholdOrigin, Undelivered};
 use feotest::ptest::ProbabilisticTest;
-use feotest::service_contract::ServiceContract;
+use feotest::service_contract::{CovariateCategory, CovariateDeclaration, ServiceContract};
 use feotest::spec::SpecResolver;
+use feotest::spec::namer::CovariateProfile;
 use feotest::statistics::compliance::{self, AlternativeKind, DEFAULT_SIZING_HORIZON};
 use feotest::statistics::decision::{
     DimensionDecisions, Trigger, Verdict, compose_overall_verdict,
@@ -70,8 +75,8 @@ use feotest::statistics::rules::{
 };
 use feotest::statistics::types::ConfidenceLevel;
 use feotest::verdict::{
-    AssertionEnforcement, ComplianceEvidence, EnforcementMode, RuleEvidence,
-    SmokeComplianceEvidence, VerdictRecord,
+    AssertionEnforcement, ComplianceEvidence, CriterionRow, EnforcementMode, RuleEvidence,
+    SmokeComplianceEvidence, StatisticalAnalysis, VerdictRecord,
 };
 
 // ---------------------------------------------------------------------------
@@ -2272,6 +2277,498 @@ fn conformance_criterion_verdict_observational() {
 }
 
 // ---------------------------------------------------------------------------
+// judged_criterion_verdict — undecided trials, judge order, judge identity
+// ---------------------------------------------------------------------------
+
+/// What a scripted judge does on one request.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Pass,
+    Fail,
+    Undecided,
+}
+
+/// A judge answering from a script, the last answer repeating.
+struct JudgeScript {
+    name: String,
+    fingerprint: String,
+    retry: String,
+    answers: Vec<(Answer, u32)>,
+    asked: AtomicU32,
+}
+
+impl JudgeScript {
+    fn new(name: &str, answers: Vec<(Answer, u32)>) -> Self {
+        Self {
+            name: name.to_owned(),
+            fingerprint: "scripted".to_owned(),
+            retry: "none".to_owned(),
+            answers,
+            asked: AtomicU32::new(0),
+        }
+    }
+}
+
+impl Judge for JudgeScript {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
+    fn configuration(&self) -> Vec<(String, String)> {
+        vec![("retry".to_owned(), self.retry.clone())]
+    }
+
+    fn judge(&self, _: &JudgeRequest, _: &mut TokenLedger) -> Result<Judged, JudgeFailure> {
+        let mut before = self.asked.fetch_add(1, Ordering::SeqCst);
+        let answer = self
+            .answers
+            .iter()
+            .find_map(|&(answer, times)| {
+                if before < times {
+                    Some(answer)
+                } else {
+                    before -= times;
+                    None
+                }
+            })
+            .unwrap_or_else(|| self.answers.last().expect("a script answers").0);
+        match answer {
+            Answer::Pass => Ok(Judgement::pass().into()),
+            Answer::Fail => Ok(Judgement::fail("scripted failure").into()),
+            Answer::Undecided => {
+                Err(Undelivered::delivery(DeliveryCause::ServerError, "scripted").into())
+            }
+        }
+    }
+}
+
+/// How many trials the judge passed, failed and left undecided.
+#[derive(Clone, Copy)]
+struct Tally {
+    passed: u32,
+    failed: u32,
+    undecided: u32,
+}
+
+impl Tally {
+    const fn total(self) -> u32 {
+        self.passed + self.failed + self.undecided
+    }
+
+    const fn undecided_as_fails(self) -> Self {
+        Self {
+            passed: self.passed,
+            failed: self.failed + self.undecided,
+            undecided: 0,
+        }
+    }
+
+    const fn undecided_as_passes(self) -> Self {
+        Self {
+            passed: self.passed + self.undecided,
+            failed: self.failed,
+            undecided: 0,
+        }
+    }
+
+    fn judge(self) -> Arc<dyn Judge> {
+        Arc::new(JudgeScript::new(
+            "scripted",
+            vec![
+                (Answer::Pass, self.passed),
+                (Answer::Fail, self.failed),
+                (Answer::Undecided, self.undecided),
+            ],
+        ))
+    }
+}
+
+/// The bar a judged criterion is decided against.
+#[derive(Clone, Copy)]
+enum JudgedBar {
+    Compliance(f64),
+    Observational,
+    Regression,
+}
+
+/// A contract with one judged criterion and the covariates of its case.
+struct JudgedContract {
+    id: String,
+    bar: JudgedBar,
+    judge: Arc<dyn Judge>,
+    covariates: Vec<(String, String)>,
+}
+
+impl ServiceContract for JudgedContract {
+    type Input = String;
+    type Output = String;
+
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn covariates(&self) -> Vec<CovariateDeclaration> {
+        self.covariates
+            .iter()
+            .map(|(key, _)| {
+                CovariateDeclaration::new(key.clone(), CovariateCategory::ExternalDependency)
+            })
+            .collect()
+    }
+
+    fn resolve_covariates(&self) -> CovariateProfile {
+        self.covariates
+            .iter()
+            .fold(CovariateProfile::builder(), |profile, (key, value)| {
+                profile.put(key.clone(), value.clone())
+            })
+            .build()
+    }
+
+    fn invoke(
+        &self,
+        input: &String,
+        _cost: &mut feotest::controls::Cost,
+    ) -> Result<String, feotest::model::InvokeError> {
+        Ok(input.clone())
+    }
+
+    fn judged_input(&self, input: &String) -> Option<String> {
+        Some(input.clone())
+    }
+
+    fn criteria(&self) -> Criteria<String> {
+        let criterion = match self.bar {
+            JudgedBar::Compliance(rate) => Criterion::meeting().pass_rate(rate),
+            JudgedBar::Observational => Criterion::meeting().zero_failures(),
+            JudgedBar::Regression => Criterion::empirical().pass_rate(),
+        };
+        Criteria::of([criterion
+            .name("judged")
+            .judged_by(Arc::clone(&self.judge))
+            .build()])
+    }
+}
+
+/// Measures a judged baseline into a fresh directory.
+fn judged_baseline(
+    id: &str,
+    tally: Tally,
+    covariates: &[(String, String)],
+    judge: impl Fn() -> Arc<dyn Judge> + 'static,
+) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let owned = id.to_owned();
+    let profile = covariates
+        .iter()
+        .fold(CovariateProfile::builder(), |profile, (key, value)| {
+            profile.put(key.clone(), value.clone())
+        })
+        .build();
+    MeasureExperiment::builder()
+        .service_contract_id(id)
+        .service_contract(move || JudgedContract {
+            id: owned.clone(),
+            bar: JudgedBar::Regression,
+            judge: judge(),
+            covariates: Vec::new(),
+        })
+        .samples(tally.total())
+        .inputs(&["input".to_string()])
+        .baseline_dir(dir.path())
+        .covariates(
+            covariates.iter().map(|(key, _)| key.clone()).collect(),
+            profile,
+        )
+        .build()
+        .run();
+    dir
+}
+
+/// The criterion row of a judged run through the production path; with no
+/// trials, of a run whose budget ends it before the first sample.
+fn judged_row(case: &Value, bar: JudgedBar, test: Tally, baseline: Option<Tally>) -> CriterionRow {
+    let id = unique_id(case);
+    let dir = baseline.map(|tally| judged_baseline(&id, tally, &[], move || tally.judge()));
+    let inputs = vec!["input".to_string()];
+    let contract = JudgedContract {
+        id,
+        bar,
+        judge: test.judge(),
+        covariates: Vec::new(),
+    };
+    let mut run = ProbabilisticTest::for_contract(contract)
+        .inputs(&inputs)
+        .disable_early_termination();
+    if let Some(dir) = &dir {
+        run = run.spec_resolver(SpecResolver::with_dir(dir.path()));
+    }
+    let run = if test.total() == 0 {
+        run.execution_config(
+            ExecutionConfig::new(1)
+                .with_token_budget(1)
+                .with_static_token_charge(1),
+        )
+    } else {
+        run.samples(test.total())
+    };
+    run.run()
+        .verdict_record()
+        .functional_assessment()
+        .criteria()[0]
+        .clone()
+}
+
+/// The count a row's rule decided with; a zero-failures criterion, decided
+/// by no rule, passes only when every trial does.
+fn required_pass(row: &CriterionRow) -> Option<u32> {
+    if row.mode().is_observational() {
+        return (row.total() > 0).then(|| row.total());
+    }
+    row.statistical_analysis()
+        .and_then(StatisticalAnalysis::required_pass)
+}
+
+/// A `verdict` case: the row of the run itself, and of the two runs whose
+/// undecided trials count one way, which are what its verdict is made of.
+/// For a regression criterion the baseline's undecided trials count the
+/// other way.
+fn check_judged_verdict(ledger: &mut Ledger, suite: &str, case: &Value) {
+    let test = Tally {
+        passed: input_u32(case, "passed"),
+        failed: input_u32(case, "failed"),
+        undecided: input_u32(case, "undecided"),
+    };
+    let (bar, baseline) = match case["inputs"]["mode"].as_str().unwrap() {
+        "compliance" => (JudgedBar::Compliance(input_f64(case, "threshold")), None),
+        "observational" => (JudgedBar::Observational, None),
+        "regression" => (
+            JudgedBar::Regression,
+            Some(Tally {
+                passed: input_u32(case, "baseline_passed"),
+                failed: input_u32(case, "baseline_failed"),
+                undecided: input_u32(case, "baseline_undecided"),
+            }),
+        ),
+        other => panic!("{}: unknown mode {other}", case_name(case)),
+    };
+
+    let row = judged_row(case, bar, test, baseline);
+    check_json(ledger, suite, case, "n_c", &json!(row.total()));
+    check_json(ledger, suite, case, "verdict", &verdict_name(row.verdict()));
+    // The oracle writes an absent cause as an empty object.
+    let stated = row.cause().map_or_else(|| json!({}), |cause| json!(cause));
+    check_json(ledger, suite, case, "cause", &stated);
+
+    for (reading, test, baseline) in [
+        (
+            "undecided_as_fails",
+            test.undecided_as_fails(),
+            baseline.map(Tally::undecided_as_passes),
+        ),
+        (
+            "undecided_as_passes",
+            test.undecided_as_passes(),
+            baseline.map(Tally::undecided_as_fails),
+        ),
+    ] {
+        let row = judged_row(case, bar, test, baseline);
+        let verdict = verdict_name(row.verdict());
+        check_json(ledger, suite, case, &format!("verdict_{reading}"), &verdict);
+        let required = opt_u32(required_pass(&row));
+        check_json(
+            ledger,
+            suite,
+            case,
+            &format!("required_pass_{reading}"),
+            &required,
+        );
+    }
+}
+
+/// A `trial-result` case: one sample's result from its checks in declared
+/// order, and each check's standing. A case with an optional check is left
+/// out: feotest has none.
+fn check_judged_trial(ledger: &mut Ledger, suite: &str, case: &Value) {
+    let checks = case["inputs"]["checks"].as_array().unwrap();
+    if checks.iter().any(|check| check["optional"] == json!(true)) {
+        return;
+    }
+    let script = |index: usize| {
+        let answer = match checks[index]["outcome"].as_str().unwrap() {
+            "pass" => Answer::Pass,
+            "fail" => Answer::Fail,
+            "undecided" => Answer::Undecided,
+            other => panic!("{}: unknown outcome {other}", case_name(case)),
+        };
+        let judge: Arc<dyn Judge> = Arc::new(JudgeScript::new(
+            &format!("check-{index}"),
+            vec![(answer, 1)],
+        ));
+        (checks[index]["judge"] == json!(true), answer, judge)
+    };
+    let verdict_of = |index: usize, answer: Answer| {
+        move |_: &String| match answer {
+            Answer::Pass => Ok(()),
+            _ => Err(ContractViolation::new(
+                format!("check-{index}"),
+                "scripted failure",
+            )),
+        }
+    };
+    let named = Criterion::meeting().zero_failures().name("trial");
+    let (judged, answer, judge) = script(0);
+    let mut building = if judged {
+        named.judged_by(judge)
+    } else {
+        named.satisfies("check-0", verdict_of(0, answer))
+    };
+    for index in 1..checks.len() {
+        let (judged, answer, judge) = script(index);
+        building = if judged {
+            building.judged_by(judge)
+        } else {
+            building.satisfies(format!("check-{index}"), verdict_of(index, answer))
+        };
+    }
+    let input = "input".to_owned();
+    let sample = Sample::new(&input, &input).judged_input(Some(input.clone()));
+    let result = building
+        .build()
+        .evaluate_sample(&sample, &mut TokenLedger::new())
+        .expect("no defect");
+
+    let outcome = match result.outcome() {
+        CriterionOutcome::Pass => "pass",
+        CriterionOutcome::Fail => "fail",
+        CriterionOutcome::Undecided => "undecided",
+    };
+    check_json(ledger, suite, case, "result", &json!(outcome));
+    let standings: Vec<&str> = (0..checks.len())
+        .map(|index| {
+            let name = format!("check-{index}");
+            result
+                .judge_checks()
+                .iter()
+                .find(|check| check.judge() == name)
+                .map_or_else(
+                    || {
+                        let failed = result.violations().iter().any(|v| v.check() == name);
+                        if failed { "fail" } else { "pass" }
+                    },
+                    |check| match check.outcome() {
+                        JudgeCheckOutcome::Judged(Judgement::Pass { .. }) => "pass",
+                        JudgeCheckOutcome::Judged(Judgement::Fail { .. }) => "fail",
+                        JudgeCheckOutcome::Skipped => "skipped",
+                        _ => "undecided",
+                    },
+                )
+        })
+        .collect();
+    check_json(ledger, suite, case, "standings", &json!(standings));
+}
+
+/// A `matching` case: whether a run finds the baseline measured under the
+/// case's covariates and judge, and which judge the notice names when not.
+fn check_judged_matching(ledger: &mut Ledger, suite: &str, case: &Value) {
+    const JUDGE: &str = "judge:safe-advice";
+    let side = |covariates: &str, provenance: &str| {
+        let stated = case["inputs"][covariates].as_object().unwrap();
+        let declared: Vec<(String, String)> = stated
+            .iter()
+            .filter(|(key, _)| *key != JUDGE)
+            .map(|(key, value)| (key.clone(), value.as_str().unwrap().to_owned()))
+            .collect();
+        let fingerprint = stated[JUDGE].as_str().unwrap().to_owned();
+        let retry = case["inputs"][provenance]["retry"].to_string();
+        let judge = move || -> Arc<dyn Judge> {
+            Arc::new(JudgeScript {
+                fingerprint: fingerprint.clone(),
+                retry: retry.clone(),
+                ..JudgeScript::new("safe-advice", vec![(Answer::Pass, 1)])
+            })
+        };
+        (declared, judge)
+    };
+    let id = unique_id(case);
+    let (covariates, judge) = side("baseline_covariates", "baseline_judge_provenance");
+    let tally = Tally {
+        passed: 100,
+        failed: 0,
+        undecided: 0,
+    };
+    let dir = judged_baseline(&id, tally, &covariates, judge);
+
+    let (covariates, judge) = side("run_covariates", "run_judge_provenance");
+    let inputs = vec!["input".to_string()];
+    let result = ProbabilisticTest::for_contract(JudgedContract {
+        id,
+        bar: JudgedBar::Regression,
+        judge: judge(),
+        covariates,
+    })
+    .inputs(&inputs)
+    .samples(20)
+    .spec_resolver(SpecResolver::with_dir(dir.path()))
+    .run();
+    let record = result.verdict_record();
+    let matched = record.baseline_provenance().is_some();
+    check_json(ledger, suite, case, "match", &json!(matched));
+    let changed: Vec<&str> = record
+        .warnings()
+        .iter()
+        .filter(|w| {
+            w.code() == "BASELINE_SELECTION_FAILED"
+                && w.message().starts_with("judge 'safe-advice' changed")
+        })
+        .map(|_| JUDGE)
+        .collect();
+    check_json(ledger, suite, case, "changed", &json!(changed));
+}
+
+/// Every case but the two with optional checks, which feotest does not
+/// have. Those two owe binding fields, so the suite stays outside the
+/// committed scope and is reported as unaddressed.
+fn check_judged_criterion_verdict(ledger: &mut Ledger) {
+    let suite = "judged_criterion_verdict";
+    assert_eq!(
+        ledger.vendored_md5(suite),
+        ledger.manifest_md5(suite),
+        "{suite}: vendored fixture differs from the manifest's content hash"
+    );
+    for_each_case(suite, |case, _| match case["inputs"]["kind"].as_str() {
+        Some("verdict") => check_judged_verdict(ledger, suite, case),
+        Some("trial-result") => check_judged_trial(ledger, suite, case),
+        Some("matching") => check_judged_matching(ledger, suite, case),
+        other => panic!("{}: unknown kind {other:?}", case_name(case)),
+    });
+}
+
+#[test]
+fn conformance_judged_criterion_verdict() {
+    let mut ledger = Ledger::load();
+    check_judged_criterion_verdict(&mut ledger);
+    let suite = "judged_criterion_verdict".to_owned();
+    let left: BTreeSet<String> = ledger
+        .obligations(&[suite])
+        .difference(&ledger.asserted)
+        .map(|(_, case, _)| case.clone())
+        .collect();
+    assert_eq!(
+        left.into_iter().collect::<Vec<_>>(),
+        [
+            "trial_optional_failure_within_slack",
+            "trial_optional_failures_beyond_slack",
+        ],
+        "every case but the two with optional checks is asserted in full"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Vendoring drift and the coverage obligation
 // ---------------------------------------------------------------------------
 
@@ -2313,7 +2810,7 @@ fn conformance_coverage_meets_manifest() {
     type SuiteCheck = fn(&mut Ledger);
 
     let mut ledger = Ledger::load();
-    let checks: [(&str, SuiteCheck); 14] = [
+    let checks: [(&str, SuiteCheck); 15] = [
         ("wilson_ci", check_wilson_ci),
         ("wilson_lower", check_wilson_lower),
         ("regression_decision", check_regression_decision),
@@ -2337,6 +2834,7 @@ fn conformance_coverage_meets_manifest() {
             "criterion_verdict_observational",
             check_criterion_verdict_observational,
         ),
+        ("judged_criterion_verdict", check_judged_criterion_verdict),
     ];
 
     // Each check runs to completion under catch_unwind so a failing suite

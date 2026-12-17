@@ -19,6 +19,7 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Defect {
     message: String,
+    status: Option<u16>,
 }
 
 impl Defect {
@@ -27,7 +28,21 @@ impl Defect {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            status: None,
         }
+    }
+
+    /// The same defect, with the HTTP status the provider answered.
+    #[must_use]
+    pub const fn with_status(mut self, status: u16) -> Self {
+        self.status = Some(status);
+        self
+    }
+
+    /// The HTTP status the provider answered, where there was one.
+    #[must_use]
+    pub const fn status(&self) -> Option<u16> {
+        self.status
     }
 
     /// Why no response could be obtained.

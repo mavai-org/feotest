@@ -451,6 +451,7 @@ impl ExploreResult {
                     samples_planned: summary.samples_planned(),
                     samples_executed: summary.samples_executed(),
                     termination_reason: Some(summary.termination().reason().to_string()),
+                    budget_owner: None,
                 },
                 statistics: ExplorationStatisticsBlock {
                     observed: round4(summary.observed_pass_rate()),

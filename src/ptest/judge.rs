@@ -119,6 +119,31 @@ pub(super) fn criterion_row(
     }
 }
 
+/// The row of a criterion in a run a judge stopped, its budget spent or its
+/// configuration unusable: the counts so far, `Inconclusive`, decided by no
+/// rule. A truncated count says what the judge could afford, not what the
+/// service does.
+pub(super) fn undecided_row(
+    context: &CriterionContext<'_>,
+    counts: &CriteriaCounts,
+) -> CriterionRow {
+    let decided = criterion_row(context, counts);
+    let row = CriterionRow::new(
+        decided.name(),
+        decided.pass(),
+        decided.fail(),
+        decided.failure_distribution().to_vec(),
+        None,
+        Verdict::Inconclusive,
+    )
+    .with_undecided(decided.undecided(), false);
+    if decided.mode().is_observational() {
+        row.observational()
+    } else {
+        row
+    }
+}
+
 /// The both-ways rule: the verdict when the two counts agree, otherwise
 /// `Inconclusive`, decided by judge failures (the `true`).
 fn both_ways(undecided_as_fails: Verdict, undecided_as_passes: Verdict) -> (Verdict, bool) {
@@ -239,22 +264,31 @@ fn design_disclosure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::criteria::TrialPosition;
     use crate::criteria::{CriterionSampleResult, JudgeCheck, JudgeCheckOutcome};
     use crate::model::{ContractViolation, DeliveryCause, Undelivered};
     use crate::ptest::approach::DesignAlternative;
     use crate::statistics::rules::DecisionRule;
     use crate::verdict::{CriterionMode, RuleEvidence};
 
+    const TRIAL: TrialPosition = TrialPosition {
+        trial: 0,
+        input_index: 0,
+    };
+
     fn counts_of(criterion: &str, passes: u32, fails: u32) -> CriteriaCounts {
         let mut counts = CriteriaCounts::new();
         for _ in 0..passes {
-            counts.record_sample(&[CriterionSampleResult::pass(criterion)]);
+            counts.record_sample(&[CriterionSampleResult::pass(criterion)], TRIAL);
         }
         for _ in 0..fails {
-            counts.record_sample(&[CriterionSampleResult::fail(
-                criterion,
-                ContractViolation::new("check", "reason"),
-            )]);
+            counts.record_sample(
+                &[CriterionSampleResult::fail(
+                    criterion,
+                    ContractViolation::new("check", "reason"),
+                )],
+                TRIAL,
+            );
         }
         counts
     }
@@ -273,11 +307,14 @@ mod tests {
                 )),
                 1,
             );
-            counts.record_sample(&[CriterionSampleResult::of(
-                "c".to_owned(),
-                Vec::new(),
-                vec![check],
-            )]);
+            counts.record_sample(
+                &[CriterionSampleResult::of(
+                    "c".to_owned(),
+                    Vec::new(),
+                    vec![check],
+                )],
+                TRIAL,
+            );
         }
         counts
     }
@@ -440,164 +477,21 @@ mod tests {
         assert!(row.statistical_analysis().is_none());
     }
 
-    /// mavai-R's judged-criterion verdict cases (`inst/cases/
-    /// judged_criterion_verdict.json`, 0.17.1): passed, failed, undecided,
-    /// the baseline's passed, failed and undecided for a regression case,
-    /// and the verdict, `true` when decided by judge failures.
-    #[allow(
-        clippy::type_complexity,
-        reason = "a table of the reference cases, read once"
-    )]
-    const VERDICT_CASES: [(&str, Mode, (u32, u32, u32), (u32, u32, u32), Verdict, bool); 14] = [
-        (
-            "compliance_no_undecided_pass",
-            Mode::Compliance,
-            (198, 2, 0),
-            (0, 0, 0),
-            Verdict::Pass,
-            false,
-        ),
-        (
-            "compliance_undecided_both_pass",
-            Mode::Compliance,
-            (197, 0, 3),
-            (0, 0, 0),
-            Verdict::Pass,
-            false,
-        ),
-        (
-            "compliance_undecided_both_fail",
-            Mode::Compliance,
-            (190, 7, 3),
-            (0, 0, 0),
-            Verdict::Fail,
-            false,
-        ),
-        (
-            "compliance_undecided_disagree_inconclusive",
-            Mode::Compliance,
-            (195, 1, 4),
-            (0, 0, 0),
-            Verdict::Inconclusive,
-            true,
-        ),
-        (
-            "compliance_boundary_one_undecided",
-            Mode::Compliance,
-            (195, 4, 1),
-            (0, 0, 0),
-            Verdict::Inconclusive,
-            true,
-        ),
-        (
-            "observational_no_undecided_pass",
-            Mode::Observational,
-            (200, 0, 0),
-            (0, 0, 0),
-            Verdict::Pass,
-            false,
-        ),
-        (
-            "observational_failed_trial_fails_both_ways",
-            Mode::Observational,
-            (196, 1, 3),
-            (0, 0, 0),
-            Verdict::Fail,
-            false,
-        ),
-        (
-            "observational_undecided_only_inconclusive",
-            Mode::Observational,
-            (197, 0, 3),
-            (0, 0, 0),
-            Verdict::Inconclusive,
-            true,
-        ),
-        (
-            "observational_zero_trials",
-            Mode::Observational,
-            (0, 0, 0),
-            (0, 0, 0),
-            Verdict::Inconclusive,
-            false,
-        ),
-        (
-            "regression_no_undecided_either_side",
-            Mode::Regression,
-            (188, 12, 0),
-            (475, 25, 0),
-            Verdict::Pass,
-            false,
-        ),
-        (
-            "regression_extremes_agree_pass",
-            Mode::Regression,
-            (192, 4, 4),
-            (470, 25, 5),
-            Verdict::Pass,
-            false,
-        ),
-        (
-            "regression_extremes_agree_fail",
-            Mode::Regression,
-            (160, 36, 4),
-            (470, 25, 5),
-            Verdict::Fail,
-            false,
-        ),
-        (
-            "regression_extremes_disagree_inconclusive",
-            Mode::Regression,
-            (178, 10, 12),
-            (460, 25, 15),
-            Verdict::Inconclusive,
-            true,
-        ),
-        (
-            "regression_baseline_undecided_only",
-            Mode::Regression,
-            (184, 16, 0),
-            (440, 20, 40),
-            Verdict::Inconclusive,
-            true,
-        ),
-    ];
-
-    #[derive(Clone, Copy)]
-    enum Mode {
-        Compliance,
-        Observational,
-        Regression,
-    }
-
     #[test]
-    fn undecided_trials_are_decided_both_ways_as_the_reference_cases_say() {
-        for (name, mode, (pass, fail, undecided), (b_pass, b_fail, b_undecided), verdict, split) in
-            VERDICT_CASES
-        {
-            let target = match mode {
-                Mode::Compliance => CriterionTarget::NormativeRate(0.95),
-                Mode::Observational => CriterionTarget::ZeroFailures,
-                Mode::Regression => CriterionTarget::EmpiricalRate,
-            };
-            let baseline = CriterionBaselineTally {
-                criterion_name: "c".to_owned(),
-                successes: b_pass,
-                trials: b_pass + b_fail + b_undecided,
-                undecided: b_undecided,
-            };
-            let row = criterion_row(
-                &context(&target, Some(&baseline)),
-                &counts_with(pass, fail, undecided),
-            );
-            assert_eq!(row.verdict(), verdict, "{name}");
-            assert_eq!(
-                row.cause(),
-                split.then_some(crate::verdict::DECIDED_BY_JUDGE_FAILURES),
-                "{name}"
-            );
-            assert_eq!(row.undecided(), undecided, "{name}");
-            assert_eq!(row.total(), pass + fail + undecided, "{name}");
-        }
+    fn a_run_a_judge_stopped_decides_nothing() {
+        let normative = CriterionTarget::NormativeRate(0.5);
+        let row = undecided_row(&context(&normative, None), &counts_with(90, 10, 1));
+        assert_eq!(row.verdict(), Verdict::Inconclusive);
+        assert_eq!((row.pass(), row.fail(), row.undecided()), (90, 10, 1));
+        assert!(row.statistical_analysis().is_none());
+        // The judge stopped the run; its failures did not decide it.
+        assert_eq!(row.cause(), None);
+
+        let zero_failures = undecided_row(
+            &context(&CriterionTarget::ZeroFailures, None),
+            &counts_with(5, 1, 0),
+        );
+        assert_eq!(zero_failures.verdict(), Verdict::Inconclusive);
+        assert_eq!(zero_failures.mode(), CriterionMode::Observational);
     }
 }

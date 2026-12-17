@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::judging::Judge;
 use crate::model::{Defect, InvokeError};
 pub use crate::model::{DeliveryCause, Undelivered};
 
@@ -42,24 +43,40 @@ impl std::error::Error for JudgeFailure {}
 /// whose criteria name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JudgeDefect {
+    criterion: String,
     judge: String,
+    fingerprint: String,
     defect: Defect,
 }
 
 impl JudgeDefect {
-    /// The defect of the judge named `judge`.
+    /// The defect `judge` reported when asked for `criterion`.
     #[must_use]
-    pub fn new(judge: impl Into<String>, defect: Defect) -> Self {
+    pub fn new(criterion: impl Into<String>, judge: &dyn Judge, defect: Defect) -> Self {
         Self {
-            judge: judge.into(),
+            criterion: criterion.into(),
+            judge: judge.name().to_owned(),
+            fingerprint: judge.fingerprint().to_owned(),
             defect,
         }
+    }
+
+    /// The criterion the judge was asked for.
+    #[must_use]
+    pub fn criterion(&self) -> &str {
+        &self.criterion
     }
 
     /// The judge's name.
     #[must_use]
     pub fn judge(&self) -> &str {
         &self.judge
+    }
+
+    /// The judge's fingerprint.
+    #[must_use]
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
     }
 
     /// What the judge reported.

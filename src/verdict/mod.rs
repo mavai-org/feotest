@@ -9,12 +9,14 @@
 
 mod assessment;
 pub mod enforcement;
+mod judge_activity;
 mod record;
 
 pub use assessment::{
     CriterionMode, CriterionRow, DECIDED_BY_JUDGE_FAILURES, FunctionalAssessment,
 };
 pub use enforcement::AssertionEnforcement;
+pub use judge_activity::JudgeActivity;
 pub use record::{
     BaselineProvenance, ComplianceEvidence, CovariateStatus, DesignDisclosure, Misalignment,
     RegressionEvidence, RuleEvidence, SmokeComplianceEvidence, SpecProvenance, StatisticalAnalysis,

@@ -8,9 +8,14 @@
 //! Companion §1.4.6, §12.6). An advisory dimension is decided exactly as an
 //! enforced one and reported beside the test verdict.
 
+use std::sync::Arc;
+
 use crate::controls::{ExecutionConfig, TokenRecorder};
-use crate::criteria::{Criteria, CriterionTarget};
-use crate::experiment::{ContractExecutionResult, ExecutionEngine, judge_budgets, sample_contract};
+use crate::criteria::{Criteria, CriterionCounts, CriterionTarget};
+use crate::experiment::{
+    ContractExecutionResult, ExecutionEngine, SampleAbort, judge_budgets, sample_contract,
+};
+use crate::judging::{Judge, JudgeDefect};
 use crate::latency::{
     ConstraintConfidence, LatencyCriterion, LatencyDimension, ResolvedLatencyConstraint, resolver,
 };
@@ -35,8 +40,8 @@ use crate::statistics::rules::{EnforcementMode, alpha_from_confidence};
 use crate::statistics::smoke::smoke_required_pass;
 use crate::statistics::types::ConfidenceLevel;
 use crate::verdict::{
-    AssertionEnforcement, BaselineProvenance, CriterionRow, FunctionalAssessment, SpecProvenance,
-    Verdict, VerdictRecord,
+    AssertionEnforcement, BaselineProvenance, CriterionRow, FunctionalAssessment, JudgeActivity,
+    SpecProvenance, Verdict, VerdictRecord,
 };
 
 /// What constitutes acceptable service behaviour.
@@ -206,6 +211,10 @@ struct Preparation {
 /// the result carries a record with every configuration error, no verdict,
 /// and the termination reason `CONFIGURATION_REFUSED`.
 ///
+/// A judge that cannot be used as configured stops the run: the result
+/// carries a record of what had been counted, no verdict, and the
+/// termination reason `JUDGE_DEFECT`.
+///
 /// # Panics
 ///
 /// Panics if `inputs` is empty, if the sampling plan cannot be resolved (a
@@ -291,13 +300,26 @@ where
         contract.warmup(),
     );
     let token_recorder = TokenRecorder::new();
-    let exec_result = run_contract_sampling(
+    let exec_result = match run_contract_sampling(
         contract,
         inputs,
         &config,
         &contract_criteria,
         &token_recorder,
-    );
+    ) {
+        Ok(result) => result,
+        Err((defect, so_far)) => {
+            return judge_defect_result(
+                service_contract_id,
+                criteria,
+                &prepared,
+                &contract_criteria,
+                &defect,
+                &so_far,
+                warnings,
+            );
+        }
+    };
     decide(
         service_contract_id,
         criteria,
@@ -406,6 +428,51 @@ fn refused_result(
         verdict_record: record,
         approach: criteria.approach.clone(),
     }
+}
+
+/// The result of a run stopped because a judge could not be used as
+/// configured: a record of what had been counted, with no verdict.
+fn judge_defect_result<O: 'static>(
+    service_contract_id: String,
+    criteria: &AssessmentCriteria,
+    prepared: &Preparation,
+    contract_criteria: &Criteria<O>,
+    defect: &JudgeDefect,
+    so_far: &ContractExecutionResult,
+    warnings: Vec<Warning>,
+) -> ProbabilisticTestResult {
+    let rows = build_criterion_rows(so_far, contract_criteria, criteria, prepared);
+    let mut builder = VerdictRecord::stopped_on_judge_defect(
+        TestIdentity::new(service_contract_id),
+        criteria.intent,
+        so_far.summary().clone(),
+        FunctionalAssessment::new(rows).with_mode(criteria.enforcement.functional()),
+        defect.judge(),
+    )
+    .confidence_level(prepared.plan.confidence.value())
+    .spec_provenance(build_provenance(
+        criteria.threshold_origin,
+        prepared.baseline_spec.as_ref(),
+        criteria.contract_ref.as_deref(),
+        None,
+    ))
+    .environment(judge_entries(contract_criteria));
+    for warning in warnings {
+        builder = builder.warning(warning);
+    }
+    let record = builder.build();
+    crate::reporting::ConsoleRenderer::new().print_verdict(&record);
+    eprintln!("\n{}\n", SampleAbort::Judge(defect.clone()).describe("run"));
+    ProbabilisticTestResult {
+        verdict_record: record,
+        approach: criteria.approach.clone(),
+    }
+}
+
+/// Each judge by its fingerprint, `judge:<name>`: the value its own
+/// contracts' records carry, so a reader sees both concern one instrument.
+fn judge_entries<O: 'static>(criteria: &Criteria<O>) -> Vec<(String, String)> {
+    JudgeIdentity::of(criteria).covariates().to_vec()
 }
 
 /// Records the warnings a valid configuration still earns before it runs:
@@ -532,8 +599,11 @@ fn decide<O: 'static>(
         .iter()
         .map(|row| (row.name().to_owned(), row.verdict()))
         .collect();
+    // A run a judge's budget ended is inconclusive because of its criteria,
+    // so its latency is reported and never what the verdict is put down to.
     let latency_verdicts = latency_dimension
         .as_ref()
+        .filter(|_| !stopped_by_judge(summary))
         .map(LatencyDimension::constraint_verdicts)
         .unwrap_or_default();
     let overall = compose_overall_verdict(
@@ -561,15 +631,7 @@ fn decide<O: 'static>(
         .find_map(|row| row.statistical_analysis().cloned());
     let (provenance, baseline_prov, mut disclosure_entries) =
         build_record_provenance(criteria, prepared, &rows, expiration_info, summary);
-    // Each judge by its fingerprint, `judge:<name>`: the value its own
-    // contracts' records carry, so a reader sees both concern one
-    // instrument.
-    disclosure_entries.extend(
-        JudgeIdentity::of(contract_criteria)
-            .covariates()
-            .iter()
-            .cloned(),
-    );
+    disclosure_entries.extend(judge_entries(contract_criteria));
 
     let mut builder = VerdictRecord::builder(
         TestIdentity::new(service_contract_id),
@@ -838,7 +900,43 @@ fn build_criterion_rows<O: 'static>(
                 intent: criteria.intent,
                 samples_not_run,
             };
-            judge::criterion_row(&context, exec_result.criteria_counts())
+            let counts = exec_result.criteria_counts();
+            let row = if stopped_by_judge(summary) {
+                judge::undecided_row(&context, counts)
+            } else {
+                judge::criterion_row(&context, counts)
+            };
+            row.with_judges(judge_activity(
+                contract_criteria.judges_of(name),
+                counts.get(name),
+            ))
+        })
+        .collect()
+}
+
+/// Whether a judge ended the run early, its budget spent or its
+/// configuration unusable. Nothing is then decided.
+fn stopped_by_judge(summary: &ExecutionSummary) -> bool {
+    let termination = summary.termination();
+    termination.budget_owner().is_some()
+        || matches!(termination.reason(), TerminationReason::JudgeDefect)
+}
+
+/// What each of a criterion's judges did, in declaration order.
+fn judge_activity(
+    judges: &[Arc<dyn Judge>],
+    counts: Option<&CriterionCounts>,
+) -> Vec<JudgeActivity> {
+    judges
+        .iter()
+        .map(|judge| {
+            let tally = counts.and_then(|counts| {
+                counts
+                    .judges()
+                    .iter()
+                    .find(|tally| tally.judge() == judge.name())
+            });
+            JudgeActivity::of(judge.as_ref(), tally)
         })
         .collect()
 }
@@ -1170,13 +1268,18 @@ fn build_provenance(
 ///
 /// Panics if a service invocation yields a defect (a transport failure or a
 /// caught panic) — a defect aborts the run.
+///
+/// # Errors
+///
+/// Returns the [`JudgeDefect`] of a judge that cannot be used as configured,
+/// with what the run had counted.
 fn run_contract_sampling<C: ServiceContract>(
     contract: &C,
     inputs: &[C::Input],
     config: &ExecutionConfig,
     contract_criteria: &Criteria<C::Output>,
     token_recorder: &TokenRecorder,
-) -> ContractExecutionResult
+) -> Result<ContractExecutionResult, (JudgeDefect, Box<ContractExecutionResult>)>
 where
     C::Output: 'static,
 {
@@ -1189,8 +1292,9 @@ where
         &judge_budgets(contract_criteria),
         |input: &C::Input| sample_contract(contract, contract_criteria, input),
     )
-    .unwrap_or_else(|abort| {
-        panic!("\n\n{}\n", abort.describe("run"));
+    .map_err(|stopped| match stopped.into_parts() {
+        (SampleAbort::Judge(defect), so_far) => (defect, so_far),
+        (abort @ SampleAbort::Service(_), _) => panic!("\n\n{}\n", abort.describe("run")),
     })
 }
 

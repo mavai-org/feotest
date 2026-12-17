@@ -161,7 +161,7 @@ fn ask<V>(
             (JudgeCheckOutcome::Undelivered(undelivered), attempts)
         }
         Err(JudgeFailure::Defect(defect)) => {
-            return Err(JudgeDefect::new(judge.name(), defect));
+            return Err(JudgeDefect::new(criterion, judge, defect));
         }
     };
     tally.judge_checks.push(JudgeCheck::new(
