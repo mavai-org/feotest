@@ -144,6 +144,7 @@ pub fn build_cost_block(cost: &CostSummary) -> CostBlock {
             .unwrap_or(u64::MAX),
         total_tokens: cost.total_tokens(),
         avg_tokens_per_sample: cost.avg_tokens_per_sample(),
+        tokens: cost.tokens().to_vec(),
     }
 }
 
@@ -154,6 +155,7 @@ pub fn build_execution_block(summary: &ExecutionSummary, samples_planned: u32) -
         samples_planned,
         samples_executed: summary.samples_executed(),
         termination_reason: Some(summary.termination().reason().to_string()),
+        budget_owner: summary.termination().budget_owner().map(str::to_owned),
     }
 }
 

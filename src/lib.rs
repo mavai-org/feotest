@@ -21,6 +21,9 @@
 //! - **`controls`** — operational safeguards: warm-up, budgets, catastrophic
 //!   outcome handling.
 //! - **`experiment`** — experiment workflows for establishing empirical baselines.
+//! - **`judging`** — judges: deciding per trial, with a second model or a
+//!   closure, whether a response has a property no deterministic check can
+//!   establish.
 //! - **`ptest`** — probabilistic test execution and verdict production.
 //! - **`reporting`** — structured output of verdicts and diagnostics.
 //! - **`sentinel`** — sentinels: structs that aggregate
@@ -40,6 +43,7 @@ extern crate self as feotest;
 pub mod controls;
 pub mod criteria;
 pub mod experiment;
+pub mod judging;
 pub mod latency;
 pub mod model;
 #[cfg(test)]

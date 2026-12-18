@@ -10,6 +10,25 @@ use crate::spec::baseline::SpecLoadError;
 use crate::spec::selector::SelectionResult;
 use crate::spec::{BaselineSpec, SpecResolveError, SpecResolver};
 
+/// What baseline resolution found.
+#[derive(Debug, Default)]
+pub struct Resolution {
+    /// The baseline selected, if one was.
+    pub spec: Option<BaselineSpec>,
+    /// The judges, by name, whose fingerprint no stored baseline shares:
+    /// why none was selected, when one of them is.
+    pub changed_judges: Vec<String>,
+}
+
+impl Resolution {
+    pub const fn found(spec: Option<BaselineSpec>) -> Self {
+        Self {
+            spec,
+            changed_judges: Vec::new(),
+        }
+    }
+}
+
 /// Resolves a baseline spec, using covariate-aware selection when context is available.
 ///
 /// # Panics
@@ -22,10 +41,10 @@ pub fn resolve(
     service_contract_id: &str,
     covariate_context: Option<&CovariateContext>,
     warnings: &mut Vec<Warning>,
-) -> Option<BaselineSpec> {
+) -> Resolution {
     let Some(ctx) = covariate_context else {
         let result = resolver.resolve(service_contract_id);
-        return interpret_resolve_result(result, warnings);
+        return Resolution::found(interpret_resolve_result(result, warnings));
     };
 
     let result =
@@ -55,22 +74,56 @@ fn interpret_resolve_result(
 ///
 /// On success, inspects the selection for non-conforming covariates and
 /// ambiguity, pushing appropriate warnings. On failure, panics on
-/// integrity errors and pushes a warning for everything else.
+/// integrity errors and pushes a warning for everything else; when a
+/// changed judge explains the failure, the warning names it and asks for a
+/// new measurement.
 fn interpret_covariate_result(
     result: Result<SelectionResult, SpecResolveError>,
     warnings: &mut Vec<Warning>,
-) -> Option<BaselineSpec> {
+) -> Resolution {
     match result {
         Ok(selection) => {
             collect_selection_warnings(&selection, warnings);
-            Some(selection.into_selected())
+            Resolution::found(Some(selection.into_selected()))
         }
         Err(e) => {
             check_integrity_error(&e);
-            warnings.push(Warning::new("BASELINE_SELECTION_FAILED", e.to_string()));
-            None
+            let changed_judges: Vec<String> = match &e {
+                SpecResolveError::Selection { source, .. } => source
+                    .changed_judges()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let message = if changed_judges.is_empty() {
+                e.to_string()
+            } else {
+                format!("{}\n{e}", changed_judge_notice(&changed_judges))
+            };
+            warnings.push(Warning::new("BASELINE_SELECTION_FAILED", message));
+            Resolution {
+                spec: None,
+                changed_judges,
+            }
         }
     }
+}
+
+/// The notice for a baseline that a changed judge invalidates: which judge
+/// changed, and that a new measurement is needed.
+pub fn changed_judge_notice(judges: &[String]) -> String {
+    let named = judges
+        .iter()
+        .map(|judge| format!("'{judge}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let whose = if judges.len() == 1 { "judge" } else { "judges" };
+    format!(
+        "{whose} {named} changed since the baseline was measured, and a changed judge \
+         invalidates the contract's baseline, every criterion of it: run the measure \
+         experiment again"
+    )
 }
 
 /// Pushes warnings for covariate mismatches and ambiguous baselines.
@@ -191,8 +244,54 @@ mod tests {
         };
         let mut warnings = Vec::new();
         let result = interpret_covariate_result(Err(err), &mut warnings);
-        assert!(result.is_none());
+        assert!(result.spec.is_none());
+        assert_eq!(result.changed_judges, Vec::<String>::new());
         assert_eq!(warnings[0].code(), "BASELINE_SELECTION_FAILED");
+    }
+
+    #[test]
+    fn a_changed_judge_is_named_and_a_new_measurement_asked_for() {
+        let err = SpecResolveError::Selection {
+            service_contract_id: "advice".to_string(),
+            source: crate::spec::selector::SelectionError::ConfigurationMismatch {
+                service_contract_id: "advice".to_string(),
+                required: vec![
+                    ("model".to_string(), "m1".to_string()),
+                    ("judge:safe".to_string(), "aaaaaaaaaaaa".to_string()),
+                    ("judge:kind".to_string(), "bbbbbbbbbbbb".to_string()),
+                ],
+                available: vec![vec![
+                    ("model".to_string(), "m1".to_string()),
+                    ("judge:safe".to_string(), "cccccccccccc".to_string()),
+                    ("judge:kind".to_string(), "bbbbbbbbbbbb".to_string()),
+                ]],
+            },
+        };
+        let mut warnings = Vec::new();
+        let result = interpret_covariate_result(Err(err), &mut warnings);
+        assert!(result.spec.is_none());
+        assert_eq!(result.changed_judges, ["safe"]);
+        let message = warnings[0].message();
+        assert!(
+            message.starts_with(
+                "judge 'safe' changed since the baseline was measured, and a changed \
+                 judge invalidates the contract's baseline"
+            ),
+            "{message}"
+        );
+        assert!(
+            message.contains("run the measure experiment again"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn the_notice_names_every_changed_judge() {
+        let notice = changed_judge_notice(&["safe".to_owned(), "kind".to_owned()]);
+        assert!(
+            notice.starts_with("judges 'safe', 'kind' changed"),
+            "{notice}"
+        );
     }
 
     #[test]
@@ -293,7 +392,7 @@ mod tests {
         let selection = SelectionResult::from_single(test_spec());
         let mut warnings = Vec::new();
         let result = interpret_covariate_result(Ok(selection), &mut warnings);
-        assert!(result.is_some());
+        assert!(result.spec.is_some());
         assert_eq!(warnings.len(), 0);
     }
 
@@ -312,6 +411,7 @@ mod tests {
                 samples_planned: 100,
                 samples_executed: 100,
                 termination_reason: Some("COMPLETED".to_string()),
+                budget_owner: None,
             },
             RequirementsBlock {
                 min_pass_rate: 0.90,
@@ -324,6 +424,7 @@ mod tests {
                 },
                 successes: 95,
                 failures: 5,
+                undecided: 0,
                 failure_distribution: None,
                 latency_distribution: None,
                 per_criterion: None,

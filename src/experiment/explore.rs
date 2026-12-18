@@ -19,9 +19,11 @@ use std::fmt;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use crate::controls::{Cost, ExecutionConfig, TokenRecorder};
-use crate::experiment::engine::{ContractExecutionResult, ExecutionEngine, SampleEvaluation};
-use crate::service_contract::ServiceContract;
+use crate::controls::{ExecutionConfig, TokenRecorder};
+use crate::experiment::engine::{
+    ContractExecutionResult, ExecutionEngine, judge_budgets, sample_contract,
+};
+use crate::service_contract::{ServiceContract, require_judged_input};
 use crate::spec::baseline::ExecutionBlock;
 use crate::spec::common::{build_cost_block, build_failure_distribution, now_iso8601, round4};
 use crate::spec::explore::{
@@ -72,7 +74,7 @@ impl ConfigResult {
 /// use feotest::experiment::ExploreExperiment;
 /// use feotest::controls::Cost;
 /// use feotest::criteria::{Criteria, Criterion};
-/// use feotest::model::Defect;
+/// use feotest::model::{Defect, InvokeError};
 /// use feotest::service_contract::ServiceContract;
 /// use std::fmt;
 ///
@@ -95,7 +97,7 @@ impl ConfigResult {
 ///     type Input = String;
 ///     type Output = String;
 ///     fn id(&self) -> &str { "shopping-basket" }
-///     fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+///     fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
 ///         Ok(input.clone())
 ///     }
 ///     fn criteria(&self) -> Criteria<String> {
@@ -168,6 +170,7 @@ where
         for factor in &self.factors {
             let service_contract = (self.factory)(factor);
             let criteria = service_contract.criteria();
+            require_judged_input(&service_contract, &criteria, self.inputs);
             let name = factor.to_string();
 
             let exec_config = ExecutionConfig::new(self.samples_per_config);
@@ -176,33 +179,27 @@ where
             let mut projections = Vec::new();
             let mut sample_idx: u32 = 0;
 
-            let execution = {
-                let cost_recorder = recorder.clone();
-                let criteria = &criteria;
-                let service_contract = &service_contract;
-                let projections = &mut projections;
-                ExecutionEngine::run_contract(
-                    &exec_config,
-                    self.inputs,
-                    &recorder,
-                    crate::controls::run::current(),
-                    |input: &T::Input| {
-                        let mut cost = Cost::new();
-                        let start = std::time::Instant::now();
-                        let output = service_contract.invoke(input, &mut cost)?;
-                        let elapsed = start.elapsed();
-                        cost_recorder.record(cost.tokens_recorded());
-                        let expected = service_contract.expected(input);
-                        let results = criteria.evaluate(&output, expected.as_ref());
-                        projections.push(build_projection(sample_idx, "", &results, elapsed));
-                        sample_idx += 1;
-                        Ok(SampleEvaluation { results, elapsed })
-                    },
-                )
-                .unwrap_or_else(|defect| {
-                    panic!("\n\nservice invocation aborted the explore experiment: {defect}\n");
-                })
-            };
+            let execution = ExecutionEngine::run_contract(
+                &exec_config,
+                self.inputs,
+                &recorder,
+                crate::controls::run::current(),
+                &judge_budgets(&criteria),
+                |input: &T::Input| {
+                    let evaluation = sample_contract(&service_contract, &criteria, input)?;
+                    projections.push(build_projection(
+                        sample_idx,
+                        "",
+                        &evaluation.results,
+                        evaluation.elapsed,
+                    ));
+                    sample_idx += 1;
+                    Ok(evaluation)
+                },
+            )
+            .unwrap_or_else(|abort| {
+                panic!("\n\n{}\n", abort.describe("explore experiment"));
+            });
 
             results.push(ConfigResult {
                 name,
@@ -454,6 +451,7 @@ impl ExploreResult {
                     samples_planned: summary.samples_planned(),
                     samples_executed: summary.samples_executed(),
                     termination_reason: Some(summary.termination().reason().to_string()),
+                    budget_owner: None,
                 },
                 statistics: ExplorationStatisticsBlock {
                     observed: round4(summary.observed_pass_rate()),
@@ -483,8 +481,9 @@ impl ExploreResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controls::Cost;
     use crate::criteria::{Criteria, Criterion};
-    use crate::model::{ContractViolation, Defect, Outcome};
+    use crate::model::{ContractViolation, InvokeError, Outcome};
 
     #[derive(Clone)]
     struct RateFactor {
@@ -517,7 +516,7 @@ mod tests {
             "mock"
         }
 
-        fn invoke(&self, _input: &String, _cost: &mut Cost) -> Result<bool, Defect> {
+        fn invoke(&self, _input: &String, _cost: &mut Cost) -> Result<bool, InvokeError> {
             // Deterministic: pass when the input is anything (the criterion's
             // rate gate decides pass/fail), keyed off the configured rate.
             Ok(self.success_rate > 0.5)

@@ -59,7 +59,7 @@ impl ServiceContract for SimpleServiceContract {
         &self,
         input: &String,
         _cost: &mut feotest::controls::Cost,
-    ) -> Result<String, feotest::model::Defect> {
+    ) -> Result<String, feotest::model::InvokeError> {
         Ok(input.clone())
     }
 
@@ -95,7 +95,7 @@ impl ServiceContract for FailingServiceContract {
         &self,
         input: &String,
         _cost: &mut feotest::controls::Cost,
-    ) -> Result<String, feotest::model::Defect> {
+    ) -> Result<String, feotest::model::InvokeError> {
         Ok(input.clone())
     }
 
@@ -138,7 +138,7 @@ impl ServiceContract for InputJudgedContract {
         &self,
         input: &String,
         _cost: &mut feotest::controls::Cost,
-    ) -> Result<String, feotest::model::Defect> {
+    ) -> Result<String, feotest::model::InvokeError> {
         Ok(input.clone())
     }
 

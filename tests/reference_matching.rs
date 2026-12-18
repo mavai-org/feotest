@@ -2,9 +2,9 @@
 //! dataset judges each sample's output against a per-sample known-correct value
 //! surfaced through `ServiceContract::expected`, end-to-end through an engine.
 
-use feotest::controls::Cost;
+use feotest::controls::{Cost, Usage};
 use feotest::criteria::{Criteria, Criterion};
-use feotest::model::{ContractViolation, Defect};
+use feotest::model::{ContractViolation, InvokeError};
 use feotest::ptest::ProbabilisticTest;
 use feotest::service_contract::ServiceContract;
 
@@ -36,8 +36,8 @@ impl ServiceContract for EchoTranslator {
         "translate.echo"
     }
 
-    fn invoke(&self, input: &TranslationCase, cost: &mut Cost) -> Result<String, Defect> {
-        cost.record_tokens(1);
+    fn invoke(&self, input: &TranslationCase, cost: &mut Cost) -> Result<String, InvokeError> {
+        cost.record(Usage::unsplit(1));
         Ok(input.text.clone())
     }
 
@@ -114,7 +114,7 @@ impl ServiceContract for NoGroundTruth {
         "no-ground-truth"
     }
 
-    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
         Ok(input.clone())
     }
 
@@ -152,7 +152,7 @@ impl ServiceContract for CaseInsensitiveTranslator {
         "translate.case-insensitive"
     }
 
-    fn invoke(&self, input: &TranslationCase, _cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, input: &TranslationCase, _cost: &mut Cost) -> Result<String, InvokeError> {
         Ok(input.text.clone())
     }
 

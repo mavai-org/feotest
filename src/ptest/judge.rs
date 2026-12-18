@@ -50,6 +50,13 @@ pub(super) struct CriterionContext<'a> {
 /// baseline-derived criterion with no baseline tally — reachable only when
 /// the run makes the functional dimension advisory — has no rule to decide
 /// it and is `Inconclusive`.
+///
+/// Trials a judge left undecided are decided both ways: the rule is applied
+/// with them counted as fails and as passes (for a baseline-derived
+/// criterion, at the two extremes over the baseline's undecided trials and
+/// the test's). If the two agree, that is the verdict; if not, the row is
+/// `Inconclusive`, decided by judge failures. The row's analysis is the one
+/// least favourable to the service.
 pub(super) fn criterion_row(
     context: &CriterionContext<'_>,
     counts: &CriteriaCounts,
@@ -57,34 +64,94 @@ pub(super) fn criterion_row(
     let tally = counts.get(context.name);
     let pass = tally.map_or(0, CriterionCounts::pass);
     let fail = tally.map_or(0, CriterionCounts::fail);
+    let undecided = tally.map_or(0, CriterionCounts::undecided);
     let distribution: Vec<(String, u32)> = tally.map_or_else(Vec::new, |t| {
         t.failure_distribution()
             .iter()
             .map(|(check, count)| (check.clone(), *count))
             .collect()
     });
-    let total = pass + fail;
-    let (verdict, analysis) = match context.target {
+    let total = pass + fail + undecided;
+    let row = |verdict: Verdict, analysis: Option<StatisticalAnalysis>, split: bool| {
+        CriterionRow::new(
+            context.name,
+            pass,
+            fail,
+            distribution.clone(),
+            analysis,
+            verdict,
+        )
+        .with_undecided(undecided, split)
+    };
+    match context.target {
         CriterionTarget::ZeroFailures => {
-            let verdict = observational_verdict(pass, fail);
-            return CriterionRow::new(context.name, pass, fail, distribution, None, verdict)
-                .observational();
+            let (verdict, split) = both_ways(
+                observational_verdict(pass, fail + undecided),
+                observational_verdict(pass + undecided, fail),
+            );
+            row(verdict, None, split).observational()
         }
-        _ if total == 0 => (Verdict::Inconclusive, None),
+        _ if total == 0 => row(Verdict::Inconclusive, None, false),
         CriterionTarget::NormativeRate(rate) => {
-            let (verdict, analysis) = judge_compliance(pass, total, *rate, context);
-            (verdict, Some(analysis))
+            let (least, analysis) = judge_compliance(pass, total, *rate, context);
+            let (most, _) = judge_compliance(pass + undecided, total, *rate, context);
+            let (verdict, split) = both_ways(least, most);
+            row(verdict, Some(analysis), split)
         }
         CriterionTarget::EmpiricalRate => {
-            context
-                .baseline
-                .map_or((Verdict::Inconclusive, None), |baseline| {
-                    let (verdict, analysis) = judge_regression(pass, total, baseline, context);
-                    (verdict, Some(analysis))
-                })
+            context.baseline.map_or_else(
+                || row(Verdict::Inconclusive, None, false),
+                |baseline| {
+                    // Least favourable: the test's undecided trials count as
+                    // fails, the baseline's as passes; most favourable, the
+                    // reverse.
+                    let strongest = CriterionBaselineTally {
+                        successes: baseline.successes + baseline.undecided,
+                        ..baseline.clone()
+                    };
+                    let (least, analysis) = judge_regression(pass, total, &strongest, context);
+                    let (most, _) = judge_regression(pass + undecided, total, baseline, context);
+                    let (verdict, split) = both_ways(least, most);
+                    row(verdict, Some(analysis), split)
+                },
+            )
         }
-    };
-    CriterionRow::new(context.name, pass, fail, distribution, analysis, verdict)
+    }
+}
+
+/// The row of a criterion in a run a judge stopped, its budget spent or its
+/// configuration unusable: the counts so far, `Inconclusive`, decided by no
+/// rule. A truncated count says what the judge could afford, not what the
+/// service does.
+pub(super) fn undecided_row(
+    context: &CriterionContext<'_>,
+    counts: &CriteriaCounts,
+) -> CriterionRow {
+    let decided = criterion_row(context, counts);
+    let row = CriterionRow::new(
+        decided.name(),
+        decided.pass(),
+        decided.fail(),
+        decided.failure_distribution().to_vec(),
+        None,
+        Verdict::Inconclusive,
+    )
+    .with_undecided(decided.undecided(), false);
+    if decided.mode().is_observational() {
+        row.observational()
+    } else {
+        row
+    }
+}
+
+/// The both-ways rule: the verdict when the two counts agree, otherwise
+/// `Inconclusive`, decided by judge failures (the `true`).
+fn both_ways(undecided_as_fails: Verdict, undecided_as_passes: Verdict) -> (Verdict, bool) {
+    if undecided_as_fails == undecided_as_passes {
+        (undecided_as_fails, false)
+    } else {
+        (Verdict::Inconclusive, true)
+    }
 }
 
 /// The observational verdict of Statistical Companion §1.4.5: PASS iff no
@@ -197,22 +264,57 @@ fn design_disclosure(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::criteria::CriterionSampleResult;
-    use crate::model::ContractViolation;
+    use crate::criteria::TrialPosition;
+    use crate::criteria::{CriterionSampleResult, JudgeCheck, JudgeCheckOutcome};
+    use crate::model::{ContractViolation, DeliveryCause, Undelivered};
     use crate::ptest::approach::DesignAlternative;
     use crate::statistics::rules::DecisionRule;
     use crate::verdict::{CriterionMode, RuleEvidence};
 
+    const TRIAL: TrialPosition = TrialPosition {
+        trial: 0,
+        input_index: 0,
+    };
+
     fn counts_of(criterion: &str, passes: u32, fails: u32) -> CriteriaCounts {
         let mut counts = CriteriaCounts::new();
         for _ in 0..passes {
-            counts.record_sample(&[CriterionSampleResult::pass(criterion)]);
+            counts.record_sample(&[CriterionSampleResult::pass(criterion)], TRIAL);
         }
         for _ in 0..fails {
-            counts.record_sample(&[CriterionSampleResult::fail(
-                criterion,
-                ContractViolation::new("check", "reason"),
-            )]);
+            counts.record_sample(
+                &[CriterionSampleResult::fail(
+                    criterion,
+                    ContractViolation::new("check", "reason"),
+                )],
+                TRIAL,
+            );
+        }
+        counts
+    }
+
+    /// A tally with undecided trials too: each one a judge that delivered
+    /// nothing.
+    fn counts_with(passes: u32, fails: u32, undecided: u32) -> CriteriaCounts {
+        let mut counts = counts_of("c", passes, fails);
+        for _ in 0..undecided {
+            let check = JudgeCheck::new(
+                "judge".to_owned(),
+                "fingerprint".to_owned(),
+                JudgeCheckOutcome::Undelivered(Undelivered::delivery(
+                    DeliveryCause::ServerError,
+                    "busy",
+                )),
+                1,
+            );
+            counts.record_sample(
+                &[CriterionSampleResult::of(
+                    "c".to_owned(),
+                    Vec::new(),
+                    vec![check],
+                )],
+                TRIAL,
+            );
         }
         counts
     }
@@ -288,6 +390,7 @@ mod tests {
             criterion_name: "c".to_owned(),
             successes: 951,
             trials: 1000,
+            undecided: 0,
         };
         let row = criterion_row(&context(&target, Some(&baseline)), &counts_of("c", 91, 9));
         assert_eq!(row.verdict(), Verdict::Pass);
@@ -309,6 +412,7 @@ mod tests {
             criterion_name: "c".to_owned(),
             successes: 951,
             trials: 1000,
+            undecided: 0,
         };
         let mut sized = context(&target, Some(&baseline));
         sized.design = Some(SizingDesign {
@@ -371,5 +475,23 @@ mod tests {
         let row = criterion_row(&context(&target, None), &counts_of("c", 91, 9));
         assert_eq!(row.verdict(), Verdict::Inconclusive);
         assert!(row.statistical_analysis().is_none());
+    }
+
+    #[test]
+    fn a_run_a_judge_stopped_decides_nothing() {
+        let normative = CriterionTarget::NormativeRate(0.5);
+        let row = undecided_row(&context(&normative, None), &counts_with(90, 10, 1));
+        assert_eq!(row.verdict(), Verdict::Inconclusive);
+        assert_eq!((row.pass(), row.fail(), row.undecided()), (90, 10, 1));
+        assert!(row.statistical_analysis().is_none());
+        // The judge stopped the run; its failures did not decide it.
+        assert_eq!(row.cause(), None);
+
+        let zero_failures = undecided_row(
+            &context(&CriterionTarget::ZeroFailures, None),
+            &counts_with(5, 1, 0),
+        );
+        assert_eq!(zero_failures.verdict(), Verdict::Inconclusive);
+        assert_eq!(zero_failures.mode(), CriterionMode::Observational);
     }
 }

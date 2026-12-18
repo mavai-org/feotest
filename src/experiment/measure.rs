@@ -5,11 +5,13 @@ use std::time::Duration;
 
 use std::collections::BTreeMap;
 
-use crate::controls::{Cost, ExecutionConfig, PacingConfig, TokenRecorder};
+use crate::controls::{ExecutionConfig, PacingConfig, TokenRecorder};
 use crate::criteria::{CriterionCounts, CriterionTarget};
-use crate::experiment::engine::{ContractExecutionResult, ExecutionEngine, SampleEvaluation};
+use crate::experiment::engine::{
+    ContractExecutionResult, ExecutionEngine, judge_budgets, sample_contract,
+};
 use crate::experiment::judgement::{self, JudgementState, NormativeJudgement};
-use crate::service_contract::ServiceContract;
+use crate::service_contract::{JudgeIdentity, ServiceContract, require_judged_input};
 use crate::spec::SpecResolver;
 use crate::spec::baseline::{
     BaselineSpec, CriterionStatistics, ExpirationBlock, RequirementsBlock, StatisticsBlock,
@@ -177,6 +179,7 @@ where
     fn execute(self, require_normative: bool) -> MeasureResult {
         let service_contract = (self.factory)();
         let criteria = service_contract.criteria();
+        require_judged_input(&service_contract, &criteria, self.inputs);
         if require_normative {
             let has_normative = criteria
                 .targets()
@@ -191,31 +194,17 @@ where
         }
 
         let token_recorder = TokenRecorder::new();
-        let result = {
-            let cost_recorder = token_recorder.clone();
-            let criteria = &criteria;
-            ExecutionEngine::run_contract(
-                &self.config,
-                self.inputs,
-                &token_recorder,
-                crate::controls::run::current(),
-                |input: &T::Input| {
-                    let mut cost = Cost::new();
-                    let start = std::time::Instant::now();
-                    let output = service_contract.invoke(input, &mut cost)?;
-                    let elapsed = start.elapsed();
-                    cost_recorder.record(cost.tokens_recorded());
-                    let expected = service_contract.expected(input);
-                    Ok(SampleEvaluation {
-                        results: criteria.evaluate(&output, expected.as_ref()),
-                        elapsed,
-                    })
-                },
-            )
-            .unwrap_or_else(|defect| {
-                panic!("\n\nservice invocation aborted the measure experiment: {defect}\n");
-            })
-        };
+        let result = ExecutionEngine::run_contract(
+            &self.config,
+            self.inputs,
+            &token_recorder,
+            crate::controls::run::current(),
+            &judge_budgets(&criteria),
+            |input: &T::Input| sample_contract(&service_contract, &criteria, input),
+        )
+        .unwrap_or_else(|abort| {
+            panic!("\n\n{}\n", abort.describe("measure experiment"));
+        });
 
         let judgements =
             judgement::judge_normative_criteria(&criteria.targets(), result.criteria_counts());
@@ -229,12 +218,22 @@ where
             &judgements,
         );
 
-        let cov_keys: Vec<&str> = self.covariate_keys.iter().map(String::as_str).collect();
-        let spec_path = self.spec_resolver.as_ref().and_then(|resolver| {
-            resolver
-                .write(&spec, &cov_keys, &self.covariate_profile)
-                .ok()
-        });
+        // Each judge the criteria name is a configuration covariate of the
+        // baseline, with its full configuration recorded as provenance.
+        let judges = JudgeIdentity::of(&criteria);
+        let mut spec = spec;
+        spec.provenance.extend(judges.provenance().iter().cloned());
+        let cov_keys: Vec<&str> = self
+            .covariate_keys
+            .iter()
+            .map(String::as_str)
+            .chain(judges.keys())
+            .collect();
+        let profile = self.covariate_profile.extended(judges.covariates());
+        let spec_path = self
+            .spec_resolver
+            .as_ref()
+            .and_then(|resolver| resolver.write(&spec, &cov_keys, &profile).ok());
 
         render_output(
             &self.service_contract_id,
@@ -324,6 +323,7 @@ fn build_spec(
             success_rate: build_success_rate_block(successes, total),
             successes,
             failures: summary.failures(),
+            undecided: result.aggregate().undecided(),
             failure_distribution: build_failure_distribution_map(result.aggregate()),
             latency_distribution: build_latency_distribution(
                 result.aggregate().successful_latencies(),
@@ -372,9 +372,10 @@ fn build_per_criterion(
         .iter()
         .map(|counts: &CriterionCounts| {
             let stats = CriterionStatistics {
-                success_rate: build_success_rate_block(counts.pass(), counts.total()),
+                success_rate: build_success_rate_block(counts.pass(), counts.trials()),
                 successes: counts.pass(),
                 failures: counts.fail(),
+                undecided: counts.undecided(),
                 failure_distribution: bounded_distribution_map(
                     counts
                         .failure_distribution()
@@ -663,8 +664,9 @@ impl MeasureResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controls::Cost;
     use crate::criteria::{Criteria, Criterion};
-    use crate::model::{ContractViolation, Defect, Outcome};
+    use crate::model::{ContractViolation, InvokeError, Outcome};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     /// A contract whose single criterion always passes.
@@ -678,7 +680,7 @@ mod tests {
             "test-service"
         }
 
-        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
             Ok(input.clone())
         }
 
@@ -705,7 +707,7 @@ mod tests {
             "mixed-service"
         }
 
-        fn invoke(&self, _input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+        fn invoke(&self, _input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
             let n = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
             Ok(if n % 3 == 0 { "fail" } else { "ok" }.to_string())
         }
@@ -958,7 +960,7 @@ mod tests {
             "stipulated-service"
         }
 
-        fn invoke(&self, _input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+        fn invoke(&self, _input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
             let n = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
             Ok(if n % 3 == 0 { "fail" } else { "ok" }.to_string())
         }
@@ -990,7 +992,7 @@ mod tests {
             "mixed-targets"
         }
 
-        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
             Ok(input.clone())
         }
 
@@ -1025,7 +1027,7 @@ mod tests {
             "empirical-only"
         }
 
-        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
             assert!(
                 self.reachable,
                 "a configuration defect must be detected before sampling"

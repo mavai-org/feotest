@@ -222,18 +222,27 @@ mod tests {
     use super::*;
     use crate::criteria::CriteriaCounts;
     use crate::criteria::CriterionSampleResult;
+    use crate::criteria::TrialPosition;
     use crate::model::ContractViolation;
+
+    const TRIAL: TrialPosition = TrialPosition {
+        trial: 0,
+        input_index: 0,
+    };
 
     fn counts_of(criterion: &str, passes: u32, fails: u32) -> CriteriaCounts {
         let mut counts = CriteriaCounts::new();
         for _ in 0..passes {
-            counts.record_sample(&[CriterionSampleResult::pass(criterion)]);
+            counts.record_sample(&[CriterionSampleResult::pass(criterion)], TRIAL);
         }
         for _ in 0..fails {
-            counts.record_sample(&[CriterionSampleResult::fail(
-                criterion,
-                ContractViolation::new("check", "reason"),
-            )]);
+            counts.record_sample(
+                &[CriterionSampleResult::fail(
+                    criterion,
+                    ContractViolation::new("check", "reason"),
+                )],
+                TRIAL,
+            );
         }
         counts
     }

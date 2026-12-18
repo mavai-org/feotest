@@ -7,10 +7,14 @@
 
 use std::fmt;
 
+mod judges;
+
+pub(crate) use judges::JudgeIdentity;
+
 use crate::controls::Cost;
-use crate::criteria::Criteria;
+use crate::criteria::{Criteria, InputCheck, RubricSource};
 use crate::latency::LatencyCriterion;
-use crate::model::Defect;
+use crate::model::{InvokeError, Outcome};
 use crate::spec::namer::CovariateProfile;
 
 /// A named, repeatable service invocation together with how its responses are
@@ -25,7 +29,7 @@ use crate::spec::namer::CovariateProfile;
 // mavai-ref: JVI-SMQ2S1R — do not remove (resolves in mavai-orchestrator)
 pub trait ServiceContract: Send + Sync {
     /// The input fed to each invocation.
-    type Input;
+    type Input: 'static;
 
     /// The raw response the service returns — malformed or not. Criteria parse
     /// and judge it; a malformed response is a contract failure, not a defect.
@@ -71,18 +75,20 @@ pub trait ServiceContract: Send + Sync {
 
     /// Invokes the service once, producing its raw response.
     ///
-    /// Returns `Ok(output)` whenever a response — well-formed or malformed —
+    /// Returns `Ok(output)` whenever a response, well-formed or malformed,
     /// comes back; the response is judged by [`criteria`](Self::criteria).
-    /// Returns `Err(Defect)` only when *no* response is obtainable (a transport
-    /// failure, or a panic-class fault): a defect aborts the run, subject to
-    /// the exception policy, rather than counting as a failed sample.
     ///
-    /// The service call reports its token cost through `cost`.
+    /// The service call reports the tokens of each model call it makes
+    /// through `cost`, with [`Cost::record`].
     ///
     /// # Errors
     ///
-    /// Returns `Err(Defect)` when the service yields no response at all.
-    fn invoke(&self, input: &Self::Input, cost: &mut Cost) -> Result<Self::Output, Defect>;
+    /// [`InvokeError::Undelivered`] when nothing usable came back, with its
+    /// delivery cause (a 429, a 5xx, a timeout, an unreachable endpoint):
+    /// the sample fails with that cause, and the run goes on.
+    /// [`InvokeError::Defect`] when the service cannot be used as
+    /// configured: the run stops. A panic in `invoke` is a defect too.
+    fn invoke(&self, input: &Self::Input, cost: &mut Cost) -> Result<Self::Output, InvokeError>;
 
     /// The acceptance criteria for this contract.
     ///
@@ -103,6 +109,49 @@ pub trait ServiceContract: Send + Sync {
         None
     }
 
+    /// How an input of this contract reads to a judge: what was sent to the
+    /// service, as text.
+    ///
+    /// `None`, the default, means "not stated". A contract whose criteria
+    /// name a judge must state it for every input: a run is refused before
+    /// its first sample if this gives `None` for any of them.
+    fn judged_input(&self, _input: &Self::Input) -> Option<String> {
+        None
+    }
+
+    /// A rubric drawn from each input, for a judge that compares the
+    /// response with one. The compiler checks the closure against this
+    /// contract's input type. Where it gives `None` for an input, the judge is
+    /// not asked for that input and the check counts skipped.
+    ///
+    /// The [`RubricSource`] forgets the input type: use it only in this
+    /// contract's own criteria.
+    fn rubric(
+        &self,
+        source: impl Fn(&Self::Input) -> Option<String> + Send + Sync + 'static,
+    ) -> RubricSource
+    where
+        Self: Sized,
+    {
+        RubricSource::of(source)
+    }
+
+    /// A deterministic check that sees the input as well as the value under
+    /// check, for [`satisfies_per_input`](crate::criteria::CriterionBuild::satisfies_per_input).
+    /// The compiler checks the closure against this contract's input type.
+    ///
+    /// The [`InputCheck`] forgets the input type: use it only in this
+    /// contract's own criteria.
+    fn per_input<T: 'static>(
+        &self,
+        check: impl Fn(&Self::Input, &T) -> Outcome + Send + Sync + 'static,
+    ) -> InputCheck<T>
+    where
+        Self: Sized,
+    {
+        InputCheck::of(check)
+    }
+
     /// The contract's latency commitment, if any.
     ///
     /// A contract declares **at most one** latency criterion: a service has a
@@ -111,6 +160,37 @@ pub trait ServiceContract: Send + Sync {
     /// the contract makes no latency assertion.
     fn latency(&self) -> Option<LatencyCriterion> {
         None
+    }
+}
+
+/// Refuses, before the first sample, a contract whose criteria name a judge
+/// but which does not say how each of its inputs reads to a judge.
+///
+/// # Panics
+///
+/// Panics, naming the criterion, the judge and the first input without a
+/// judged reading, when [`ServiceContract::judged_input`] gives `None` for
+/// any input.
+pub(crate) fn require_judged_input<C: ServiceContract>(
+    contract: &C,
+    criteria: &Criteria<C::Output>,
+    inputs: &[C::Input],
+) where
+    C::Output: 'static,
+{
+    let Some((criterion, judge)) = criteria.first_judged() else {
+        return;
+    };
+    if let Some(position) = inputs
+        .iter()
+        .position(|input| contract.judged_input(input).is_none())
+    {
+        panic!(
+            "criterion '{criterion}' names judge '{judge}', but the contract does not say how \
+             input {} of {} reads to a judge: implement ServiceContract::judged_input",
+            position + 1,
+            inputs.len()
+        );
     }
 }
 
@@ -283,6 +363,20 @@ impl CovariateDeclaration {
         Self::new("timezone", CovariateCategory::Infrastructure)
     }
 
+    /// A judge's covariate, `judge:<name>`, a hard gate. A contract whose
+    /// criteria name a judge needs no declaration: the run adds this one
+    /// itself. A judge's own contract, whose service under test is the
+    /// judge, declares it and resolves it to the judge's
+    /// [`fingerprint`](crate::judging::Judge::fingerprint), so that its
+    /// baselines carry the value the judged contracts' records carry.
+    #[must_use]
+    pub fn judge(name: &str) -> Self {
+        Self::new(
+            crate::judging::judge_covariate(name),
+            CovariateCategory::Configuration,
+        )
+    }
+
     /// The covariate key.
     #[must_use]
     pub fn key(&self) -> &str {
@@ -369,6 +463,75 @@ mod tests {
     use super::*;
     use crate::criteria::Criterion;
 
+    /// Judges its responses, and reads every input but "unreadable" to a judge.
+    struct Judged {
+        judged: bool,
+    }
+
+    impl ServiceContract for Judged {
+        type Input = String;
+        type Output = String;
+
+        fn id(&self) -> &'static str {
+            "judged"
+        }
+
+        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
+            Ok(input.clone())
+        }
+
+        fn judged_input(&self, input: &String) -> Option<String> {
+            (input != "unreadable").then(|| input.clone())
+        }
+
+        fn criteria(&self) -> Criteria<String> {
+            let build = Criterion::meeting().pass_rate(0.9).name("safe");
+            Criteria::of([if self.judged {
+                build
+                    .judged_by(
+                        crate::judging::ScriptedJudge::named("safe-advice")
+                            .answering(|_| crate::judging::Judgement::pass()),
+                    )
+                    .build()
+            } else {
+                build.satisfies("holds", |_: &String| Ok(())).build()
+            }])
+        }
+    }
+
+    fn inputs(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|&t| t.to_owned()).collect()
+    }
+
+    #[test]
+    fn a_judge_covariate_is_a_hard_gate_keyed_by_the_judge() {
+        let declaration = CovariateDeclaration::judge("safe-advice");
+        assert_eq!(declaration.key(), "judge:safe-advice");
+        assert!(declaration.category().is_hard_gate());
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "criterion 'safe' names judge 'safe-advice', but the contract \
+                               does not say how input 2 of 3 reads to a judge"
+    )]
+    fn a_judged_contract_is_refused_when_an_input_has_no_judged_reading() {
+        let contract = Judged { judged: true };
+        require_judged_input(
+            &contract,
+            &contract.criteria(),
+            &inputs(&["a", "unreadable", "c"]),
+        );
+    }
+
+    #[test]
+    fn a_contract_is_let_through_when_every_input_reads_or_no_judge_is_named() {
+        let judged = Judged { judged: true };
+        require_judged_input(&judged, &judged.criteria(), &inputs(&["a", "b"]));
+        let plain = Judged { judged: false };
+        require_judged_input(&plain, &plain.criteria(), &inputs(&["unreadable"]));
+    }
+
     /// A single always-pass criterion for fixtures that exercise the trait's
     /// metadata/identity surface rather than response judging.
     fn trivial_criteria() -> Criteria<String> {
@@ -397,7 +560,7 @@ mod tests {
             5
         }
 
-        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
             Ok(input.clone())
         }
 
@@ -425,7 +588,7 @@ mod tests {
                 "minimal"
             }
 
-            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
                 Ok(input.clone())
             }
 
@@ -452,7 +615,7 @@ mod tests {
             fn id(&self) -> &'static str {
                 "with-latency"
             }
-            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
                 Ok(input.clone())
             }
             fn criteria(&self) -> Criteria<String> {
@@ -510,7 +673,7 @@ mod tests {
             "configurable"
         }
 
-        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+        fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
             Ok(input.clone())
         }
 
@@ -667,7 +830,7 @@ mod tests {
                     CovariateDeclaration::new("llm_model", CovariateCategory::ExternalDependency),
                 ]
             }
-            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
                 Ok(input.clone())
             }
             fn criteria(&self) -> Criteria<String> {
@@ -714,7 +877,7 @@ mod tests {
             fn resolve_covariates(&self) -> CovariateProfile {
                 CovariateProfile::builder().put("region", "EU").build()
             }
-            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+            fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
                 Ok(input.clone())
             }
             fn criteria(&self) -> Criteria<String> {

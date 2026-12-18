@@ -11,9 +11,9 @@
 //!    associated types make the trait non-object-safe, so there is no `&dyn`.
 //!    A `Configurable` contract still drives factor get/set.
 
-use feotest::controls::Cost;
+use feotest::controls::{Cost, Usage};
 use feotest::criteria::{Criteria, Criterion, CriterionOutcome};
-use feotest::model::{ContractViolation, Defect};
+use feotest::model::{ContractViolation, Defect, InvokeError};
 use feotest::service_contract::{
     Configurable, CovariateCategory, CovariateContext, CovariateDeclaration, FactorError,
     FactorValue, ServiceContract,
@@ -42,11 +42,11 @@ impl ServiceContract for CountingService {
         )]
     }
 
-    fn invoke(&self, input: &String, cost: &mut Cost) -> Result<String, Defect> {
-        cost.record_tokens(7);
+    fn invoke(&self, input: &String, cost: &mut Cost) -> Result<String, InvokeError> {
+        cost.record(Usage::of("openai", &self.model, 5, 2));
         match input.as_str() {
             // No response obtainable — the only case that aborts.
-            "boom" => Err(Defect::new("transport failure")),
+            "boom" => Err(Defect::new("transport failure").into()),
             // A malformed response still came back: return it raw and let the
             // criteria judge it.
             "bad" => Ok("not-a-number".to_string()),
@@ -103,7 +103,7 @@ fn well_formed_response_passes_the_parsing_criterion() {
     let contract = CountingService {
         model: "gpt-4o".into(),
     };
-    let mut cost = Cost::new();
+    let mut cost = Cost::new("counting.service");
 
     let output = contract
         .invoke(&"42".to_string(), &mut cost)
@@ -118,7 +118,7 @@ fn malformed_response_is_ok_but_fails_the_parsing_criterion() {
     let contract = CountingService {
         model: "gpt-4o".into(),
     };
-    let mut cost = Cost::new();
+    let mut cost = Cost::new("counting.service");
 
     // A malformed response is received, so invoke succeeds — it is not a defect.
     let output = contract
@@ -136,11 +136,14 @@ fn unobtainable_response_is_a_defect() {
     let contract = CountingService {
         model: "gpt-4o".into(),
     };
-    let mut cost = Cost::new();
+    let mut cost = Cost::new("counting.service");
 
     let result = contract.invoke(&"boom".to_string(), &mut cost);
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err().message(), "transport failure");
+    assert_eq!(
+        result.unwrap_err(),
+        InvokeError::Defect(Defect::new("transport failure"))
+    );
 }
 
 #[test]
@@ -148,7 +151,7 @@ fn invoke_records_its_token_cost() {
     let contract = CountingService {
         model: "gpt-4o".into(),
     };
-    let mut cost = Cost::new();
+    let mut cost = Cost::new("counting.service");
 
     contract.invoke(&"42".to_string(), &mut cost).unwrap();
     contract.invoke(&"7".to_string(), &mut cost).unwrap();

@@ -34,6 +34,9 @@ default = []
 # in `ureq` and nothing else; the default build remains free of any HTTP
 # client.
 webhook = ["dep:ureq"]
+# Enables `LanguageModelJudge`: a judge backed by a language model, reached
+# over HTTP. Pulls in `ureq`; the default build stays free of an HTTP client.
+language-model-judge = ["dep:ureq"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }

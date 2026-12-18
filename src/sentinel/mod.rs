@@ -172,7 +172,7 @@ mod tests {
             &self,
             input: &String,
             _cost: &mut crate::controls::Cost,
-        ) -> Result<String, crate::model::Defect> {
+        ) -> Result<String, crate::model::InvokeError> {
             Ok(input.clone())
         }
 

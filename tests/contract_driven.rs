@@ -5,10 +5,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use feotest::controls::Cost;
+use feotest::controls::{Cost, Usage};
 use feotest::criteria::{Criteria, Criterion};
 use feotest::latency::{LatencyCriterion, Percentile};
-use feotest::model::{ContractViolation, Defect};
+use feotest::model::{ContractViolation, InvokeError};
 use feotest::ptest::ProbabilisticTest;
 use feotest::service_contract::ServiceContract;
 use feotest::verdict::Verdict;
@@ -30,9 +30,9 @@ impl ServiceContract for Counter {
         "counter"
     }
 
-    fn invoke(&self, input: &String, cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, input: &String, cost: &mut Cost) -> Result<String, InvokeError> {
         let n = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
-        cost.record_tokens(10);
+        cost.record(Usage::unsplit(10));
         if self.empty_every != 0 && n % self.empty_every == 0 {
             Ok(String::new())
         } else {
@@ -174,7 +174,7 @@ impl ServiceContract for Panicker {
         "panicker"
     }
 
-    fn invoke(&self, _input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, _input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
         panic!("upstream exploded");
     }
 

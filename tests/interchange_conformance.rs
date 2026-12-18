@@ -13,13 +13,15 @@
 
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
-use feotest::controls::Cost;
+use feotest::controls::{Cost, TokenLedger, Usage};
 use feotest::criteria::{Criteria, Criterion};
 use feotest::experiment::{
     ExploreExperiment, FactorMutator, IterationRecord, ObservedPassRate, OptimizeExperiment,
 };
-use feotest::model::{ContractViolation, Defect};
+use feotest::judging::{Judge, JudgeFailure, JudgeRequest, Judged, Judgement};
+use feotest::model::{ContractViolation, DeliveryCause, InvokeError, Undelivered};
 use feotest::service_contract::ServiceContract;
 use feotest::spec::explore::ExplorationSpec;
 use feotest::spec::optimization::OptimizationSpec;
@@ -48,7 +50,7 @@ impl ServiceContract for FlakyService {
         "flaky"
     }
 
-    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
         Ok(input.clone())
     }
 
@@ -361,7 +363,7 @@ impl ServiceContract for ContentEmbeddingService {
         "content-embedding"
     }
 
-    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
         Ok(input.clone())
     }
 
@@ -465,4 +467,145 @@ fn long_input_artefacts_parse_and_validate_with_bounded_keys() {
     // The input itself survives, full-length, as a value in the result
     // projection — the bound governs keys and identities, not values.
     assert!(yaml.contains("lorem ipsum dolor sit amet"));
+}
+
+// ── judged criteria ─────────────────────────────────────────────────────────
+
+/// A judge delivering nothing on a response reading "bad", passing every
+/// other, and spending 10 tokens each time, with a budget when one is set.
+struct Reluctant {
+    budget: Option<u64>,
+}
+
+impl Judge for Reluctant {
+    fn name(&self) -> &'static str {
+        "reluctant"
+    }
+
+    fn fingerprint(&self) -> &'static str {
+        "9c1e4a70b2d5"
+    }
+
+    fn token_budget(&self) -> Option<u64> {
+        self.budget
+    }
+
+    fn judge(
+        &self,
+        request: &JudgeRequest,
+        tokens: &mut TokenLedger,
+    ) -> Result<Judged, JudgeFailure> {
+        tokens.record("reluctant", Usage::of("openai", "judge-model", 8, 2));
+        if request.response().contains("bad") {
+            Err(Undelivered::delivery(DeliveryCause::ServerError, "busy").into())
+        } else {
+            Ok(Judgement::pass().into())
+        }
+    }
+}
+
+/// An echo whose one criterion is judged.
+struct JudgedService {
+    budget: Option<u64>,
+}
+
+impl ServiceContract for JudgedService {
+    type Input = String;
+    type Output = String;
+
+    fn id(&self) -> &'static str {
+        "judged"
+    }
+
+    fn invoke(&self, input: &String, cost: &mut Cost) -> Result<String, InvokeError> {
+        cost.record(Usage::unsplit(3));
+        Ok(input.clone())
+    }
+
+    fn judged_input(&self, input: &String) -> Option<String> {
+        Some(input.clone())
+    }
+
+    fn criteria(&self) -> Criteria<String> {
+        Criteria::of([Criterion::meeting()
+            .pass_rate(0.5)
+            .name("sound")
+            .judged_by(Arc::new(Reluctant {
+                budget: self.budget,
+            }))
+            .build()])
+    }
+}
+
+/// Explores one judged configuration, returning its file.
+fn explore_judged(dir: &Path, budget: Option<u64>) -> String {
+    let inputs = vec!["ok".to_string(), "bad".to_string()];
+    let result = ExploreExperiment::builder()
+        .service_contract_id("judged")
+        .factors(vec![ConfigFactor { label: "only" }])
+        .service_contract(move |_: &ConfigFactor| JudgedService { budget })
+        .samples_per_config(6)
+        .inputs(&inputs)
+        .output_dir(dir)
+        .build()
+        .run();
+    std::fs::read_to_string(&result.spec_paths().unwrap()[0]).unwrap()
+}
+
+#[test]
+fn a_judged_exploration_states_its_undecided_trials_and_every_callers_tokens() {
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = explore_judged(dir.path(), None);
+    assert_validates("mavai-explore-1.schema.json", &yaml);
+
+    let document = as_json(&yaml);
+    let sound = &document["statistics"]["criteria"]["sound"];
+    assert_eq!(
+        (&sound["pass"], &sound["fail"], &sound["undecided"]),
+        (&3.into(), &0.into(), &3.into())
+    );
+    assert_eq!(document["cost"]["totalTokens"], 18);
+    assert_eq!(
+        document["cost"]["tokens"],
+        serde_json::json!([
+            { "caller": "judged", "kind": "service", "model": "unnamed", "unsplit": 18 },
+            { "caller": "reluctant", "kind": "judge", "provider": "openai",
+              "model": "judge-model", "input": 48, "output": 12 },
+        ])
+    );
+    assert!(document["execution"]["budgetOwner"].is_null());
+}
+
+#[test]
+fn an_exploration_its_judges_budget_ended_names_the_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = explore_judged(dir.path(), Some(25));
+    assert_validates("mavai-explore-1.schema.json", &yaml);
+    let document = as_json(&yaml);
+    assert_eq!(document["execution"]["samplesExecuted"], 3);
+    assert_eq!(document["execution"]["budgetOwner"], "reluctant");
+}
+
+#[test]
+fn a_judged_optimization_validates_against_the_published_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let inputs = vec!["ok".to_string(), "bad".to_string()];
+    let result = OptimizeExperiment::builder()
+        .service_contract_id("judged")
+        .initial_factor(Strictness(0))
+        .service_contract(|_: &Strictness| JudgedService { budget: None })
+        .scorer(ObservedPassRate)
+        .mutator(StepMutator)
+        .samples_per_iteration(6)
+        .inputs(&inputs)
+        .max_iterations(2)
+        .no_improvement_window(10)
+        .experiment_id("judged-optimize")
+        .build()
+        .run();
+    let yaml = std::fs::read_to_string(result.write_to(dir.path()).unwrap()).unwrap();
+    assert_validates("mavai-optimize-1.schema.json", &yaml);
+    let iteration = &as_json(&yaml)["iterations"][0];
+    assert_eq!(iteration["statistics"]["criteria"]["sound"]["undecided"], 3);
+    assert_eq!(iteration["cost"]["tokens"][1]["caller"], "reluctant");
 }

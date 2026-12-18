@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+use crate::judging::JUDGE_COVARIATE_PREFIX;
 use crate::service_contract::CovariateDeclaration;
 use crate::spec::BaselineSpec;
 use crate::spec::matching::{ConformanceDetail, MatchResult, match_covariate};
@@ -119,6 +120,33 @@ pub enum SelectionError {
         /// The configuration covariate values available across candidates.
         available: Vec<Vec<(String, String)>>,
     },
+}
+
+impl SelectionError {
+    /// The judges whose fingerprint no candidate baseline shares, by name,
+    /// in the order the run names them: the configuration mismatch a
+    /// changed judge explains. Empty for any other failure.
+    #[must_use]
+    pub fn changed_judges(&self) -> Vec<&str> {
+        let Self::ConfigurationMismatch {
+            required,
+            available,
+            ..
+        } = self
+        else {
+            return Vec::new();
+        };
+        required
+            .iter()
+            .filter_map(|(key, value)| {
+                let name = key.strip_prefix(JUDGE_COVARIATE_PREFIX)?;
+                let shared = available
+                    .iter()
+                    .any(|config| config.iter().any(|(k, v)| k == key && v == value));
+                (!shared).then_some(name)
+            })
+            .collect()
+    }
 }
 
 impl fmt::Display for SelectionError {
@@ -403,6 +431,7 @@ mod tests {
                 samples_planned: 100,
                 samples_executed: 100,
                 termination_reason: Some("COMPLETED".to_string()),
+                budget_owner: None,
             },
             RequirementsBlock {
                 min_pass_rate: 0.85,
@@ -415,6 +444,7 @@ mod tests {
                 },
                 successes: 90,
                 failures: 10,
+                undecided: 0,
                 failure_distribution: None,
                 latency_distribution: None,
                 per_criterion: None,

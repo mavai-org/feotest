@@ -35,7 +35,7 @@ impl feotest::service_contract::ServiceContract for LatencyContract {
         &self,
         input: &String,
         _cost: &mut feotest::controls::Cost,
-    ) -> Result<String, feotest::model::Defect> {
+    ) -> Result<String, feotest::model::InvokeError> {
         std::thread::sleep(self.latency);
         Ok(input.clone())
     }

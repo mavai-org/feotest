@@ -80,7 +80,8 @@
           "type": "string",
           "minLength": 1,
           "description": "Why the run ended. Consumers flag anything other than COMPLETED."
-        }
+        },
+        "budgetOwner": { "type": "string", "minLength": 1, "description": "The name of the service or judge whose budget ran out (2026-12-02), stated only when terminationReason is a budget's exhaustion. Absent, the budget was the service under test's." }
       }
     },
     "inputs": {
@@ -183,6 +184,11 @@
           "type": "integer",
           "minimum": 0
         },
+        "undecided": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "On a criterion with a judged postcondition (2026-12-02): trials on which a judge gave no verdict. Never counted in fail. Absent means 0."
+        },
         "failureDistribution": {
           "$ref": "#/$defs/failureDistribution"
         },
@@ -252,7 +258,17 @@
               "skipped": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Trials on which the check was not judged because an earlier transform failed."
+                "description": "Trials on which the check was not judged: an earlier transform failed, or (2026-12-02) the check is a judge that was not asked because the trial had definitely failed already."
+              },
+              "cannotJudge": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "On a judged check (2026-12-02): trials on which the judge answered cannot-judge. Absent means 0."
+              },
+              "judgeUndelivered": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "On a judged check (2026-12-02): trials on which no usable judgement arrived. Absent means 0."
               },
               "observedFraction": {
                 "type": "number",
@@ -384,9 +400,10 @@
         "client-deadline",
         "peer-timeout",
         "server-error",
-        "unusable-response"
+        "unusable-response",
+        "rate-limited"
       ],
-      "description": "Why a delivery failed, from a closed vocabulary — no emitter states a cause it cannot know. `unreachable`: no response at all (name resolution, refused connection). `client-deadline`: the framework's own stated deadline elapsed — it stopped waiting. `peer-timeout`: the peer stated that it timed out, which is a different fact from the one above and must not be conflated with it. `server-error`: the service answered that it is failing. `unusable-response`: a delivered body carrying nothing to judge.",
+      "description": "Why a delivery failed, from a closed vocabulary — no emitter states a cause it cannot know. `unreachable`: no response at all (name resolution, refused connection). `client-deadline`: the framework's own stated deadline elapsed — it stopped waiting. `peer-timeout`: the peer stated that it timed out, which is a different fact from the one above and must not be conflated with it. `server-error`: the service answered that it is failing. `unusable-response`: a delivered body carrying nothing to judge. `rate-limited`: the service answered HTTP 429 (added 2026-12-02; a failed delivery for every service, where it used to abort the run).",
       "$comment": "The two timeout senses are separate tokens deliberately. Before DIR-FAM-TIMEOUT-client-deadline no framework in the family set a deadline, so `we stopped waiting` was unsayable and any observed cut-off was the peer's; a single `timeout` token would have let a later emitter blur the two the moment deadlines arrived."
     },
     "cost": {
@@ -409,8 +426,28 @@
         "avgTokensPerSample": {
           "type": "integer",
           "minimum": 0
+        },
+        "tokens": {
+          "type": "array",
+          "description": "The token ledger (2026-12-02): one row per caller and model, stored once. Totals per caller and per model are sums a consumer makes. A judge's tokens appear here and nowhere else: totalTokens and avgTokensPerSample describe the service under test only.",
+          "items": { "$ref": "#/$defs/tokenRow" }
         }
       }
+    },
+    "tokenRow": {
+      "type": "object",
+      "required": ["caller", "kind", "model"],
+      "additionalProperties": false,
+      "properties": {
+        "caller": { "type": "string", "minLength": 1, "description": "The name of the service or judge that made the calls." },
+        "kind": { "enum": ["service", "judge"] },
+        "provider": { "type": "string", "minLength": 1, "description": "The provider, where one is known." },
+        "model": { "type": "string", "minLength": 1, "description": "The model, or `unnamed` where the caller reports tokens without naming one." },
+        "input": { "type": "integer", "minimum": 0, "description": "Input tokens." },
+        "output": { "type": "integer", "minimum": 0, "description": "Output tokens." },
+        "unsplit": { "type": "integer", "minimum": 0, "description": "Tokens reported as one number, with no split into input and output." }
+      },
+      "anyOf": [{ "required": ["input", "output"] }, { "required": ["unsplit"] }]
     },
     "latency": {
       "type": "object",

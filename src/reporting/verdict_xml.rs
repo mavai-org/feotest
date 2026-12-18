@@ -1,7 +1,7 @@
 //! Verdict XML serialisation (the verdict XML interchange format).
 //!
 //! Serialises a [`VerdictRecord`] to XML conforming to the
-//! `http://mavai.org/verdict/1.0` schema, version 1.11 (Statistical
+//! `http://mavai.org/verdict/1.0` schema, version 1.12 (Statistical
 //! Companion 1.7.1): the record states the methodology version whose
 //! decision rules produced it, each decision names its versioned rule — a
 //! normative criterion under smoke intent the smoke rule, with the count it
@@ -12,7 +12,11 @@
 //! states whether the run enforced it or made it advisory, the record's
 //! verdict is the overall test verdict over the enforced dimensions, and a
 //! configuration refused before any sample ran carries its configuration
-//! errors in place of a verdict. The output is a standalone
+//! errors in place of a verdict. A criterion states the trials a judge left
+//! undecided and what each of its judges did; the cost has a token row per
+//! caller and model; a budget's exhaustion states whose budget it was and
+//! how it was answered; and a run stopped because a judge could not be used
+//! carries what was counted and no verdict. The output is a standalone
 //! `<verdict-record>` document suitable for file-per-test persistence and
 //! XSLT transformation to HTML.
 
@@ -22,15 +26,16 @@ use std::path::Path;
 
 use crate::latency::dimension::LatencyEvaluation;
 use crate::latency::resolver::ThresholdProvenance;
+use crate::model::TokenRow;
 use crate::statistics::defaults::DEFAULT_CONFIDENCE;
 use crate::statistics::rules::DecisionRule;
-use crate::verdict::{RuleEvidence, StatisticalAnalysis, Verdict, VerdictRecord};
+use crate::verdict::{JudgeActivity, RuleEvidence, StatisticalAnalysis, Verdict, VerdictRecord};
 
 /// The XML namespace for the verdict interchange format.
 const NAMESPACE: &str = "http://mavai.org/verdict/1.0";
 
 /// The schema version this emitter writes.
-const SCHEMA_VERSION: &str = "1.11";
+const SCHEMA_VERSION: &str = "1.12";
 
 /// Serialises verdict records to the verdict XML interchange format.
 // mavai-ref: JVI-DQWKY4Z — do not remove (resolves in mavai-orchestrator)
@@ -180,7 +185,11 @@ fn write_execution(w: &mut String, record: &VerdictRecord) {
 }
 
 fn write_functional(w: &mut String, record: &VerdictRecord) {
-    let Some(func) = record.functional_summary() else {
+    // A run without a verdict has no functional result to summarise.
+    let Some(func) = record
+        .functional_summary()
+        .filter(|_| record.verdict().is_some())
+    else {
         return;
     };
     let has_distribution = !func.failure_distribution().is_empty();
@@ -309,10 +318,19 @@ fn write_rule(w: &mut String, rule: DecisionRule) {
     .unwrap();
 }
 
+/// The statistics of the first criterion a rule decided. With trials left
+/// undecided that criterion was decided by two counts and no one of them is
+/// its statistics, so none are stated.
 fn write_statistics(w: &mut String, record: &VerdictRecord) {
     let Some(stats) = record.statistical_analysis() else {
         return;
     };
+    if record
+        .functional_summary()
+        .is_some_and(|row| row.undecided() > 0)
+    {
+        return;
+    }
 
     write!(w, "  <statistics").unwrap();
     write!(w, " confidence-level=\"{:.4}\"", stats.confidence_level()).unwrap();
@@ -418,6 +436,12 @@ fn write_baseline(w: &mut String, record: &VerdictRecord) {
 fn write_termination(w: &mut String, record: &VerdictRecord) {
     let term = record.execution().termination();
     write!(w, "  <termination reason=\"{}\"", term.reason()).unwrap();
+    if let Some(behaviour) = term.on_exhausted() {
+        write!(w, " on-exhausted=\"{behaviour}\"").unwrap();
+    }
+    if let Some(owner) = term.budget_owner() {
+        write!(w, " budget-owner=\"{}\"", escape_attr(owner)).unwrap();
+    }
     if let Some(detail) = term.detail() {
         write!(w, " detail=\"{}\"", escape_attr(detail)).unwrap();
     }
@@ -441,6 +465,39 @@ fn write_cost(w: &mut String, record: &VerdictRecord) {
         cost.avg_tokens_per_sample()
     )
     .unwrap();
+    if cost.tokens().is_empty() {
+        writeln!(w, "/>").unwrap();
+        return;
+    }
+    writeln!(w, ">").unwrap();
+    for row in cost.tokens() {
+        write_token_row(w, row);
+    }
+    writeln!(w, "  </cost>").unwrap();
+}
+
+/// One `<tokens>` row: what one caller spent on one model.
+fn write_token_row(w: &mut String, row: &TokenRow) {
+    write!(
+        w,
+        "    <tokens caller=\"{}\" kind=\"{}\"",
+        escape_attr(&row.caller),
+        row.kind.name()
+    )
+    .unwrap();
+    if let Some(provider) = &row.provider {
+        write!(w, " provider=\"{}\"", escape_attr(provider)).unwrap();
+    }
+    write!(w, " model=\"{}\"", escape_attr(&row.model)).unwrap();
+    for (name, count) in [
+        ("input", row.input),
+        ("output", row.output),
+        ("unsplit", row.unsplit),
+    ] {
+        if let Some(count) = count {
+            write!(w, " {name}=\"{count}\"").unwrap();
+        }
+    }
     writeln!(w, "/>").unwrap();
 }
 
@@ -535,6 +592,12 @@ fn write_per_criterion(w: &mut String, record: &VerdictRecord) {
         }
         write!(w, " pass=\"{}\"", row.pass()).unwrap();
         write!(w, " fail=\"{}\"", row.fail()).unwrap();
+        if row.undecided() > 0 {
+            write!(w, " undecided=\"{}\"", row.undecided()).unwrap();
+        }
+        if let Some(cause) = row.cause() {
+            write!(w, " cause=\"{cause}\"").unwrap();
+        }
         // The per-trial outcome is two-valued; inconclusive is a
         // verdict-level state, never a per-sample tally.
         write!(w, " inconclusive=\"0\"").unwrap();
@@ -542,8 +605,9 @@ fn write_per_criterion(w: &mut String, record: &VerdictRecord) {
         // observed-rate is undefined for a zero-trial criterion, and an
         // observational criterion estimates no rate (§1.4.5): its row states
         // the counts alone. It carries no analysis, hence no threshold, rule
-        // or required count either.
-        if row.total() > 0 && !row.mode().is_observational() {
+        // or required count either. With undecided trials the rate lies
+        // between two values, so none is stated.
+        if row.total() > 0 && row.undecided() == 0 && !row.mode().is_observational() {
             write!(w, " observed-rate=\"{:.4}\"", row.pass_rate()).unwrap();
         }
         if let Some(analysis) = row.statistical_analysis() {
@@ -554,7 +618,15 @@ fn write_per_criterion(w: &mut String, record: &VerdictRecord) {
                 write!(w, " required-pass=\"{required}\"").unwrap();
             }
         }
-        writeln!(w, "/>").unwrap();
+        if row.judges().is_empty() {
+            writeln!(w, "/>").unwrap();
+        } else {
+            writeln!(w, ">").unwrap();
+            for judge in row.judges() {
+                write_judge(w, judge);
+            }
+            writeln!(w, "    </criterion>").unwrap();
+        }
     }
     writeln!(
         w,
@@ -566,10 +638,78 @@ fn write_per_criterion(w: &mut String, record: &VerdictRecord) {
     writeln!(w, "  </per-criterion>").unwrap();
 }
 
+/// One `<judge>`: what a judge the criterion names did, the first requests
+/// that brought no judgement, and its reasoning on the first trials it
+/// failed, each with the count it leaves out.
+fn write_judge(w: &mut String, judge: &JudgeActivity) {
+    write!(
+        w,
+        "      <judge name=\"{}\" fingerprint=\"{}\"",
+        escape_attr(judge.name()),
+        escape_attr(judge.fingerprint())
+    )
+    .unwrap();
+    write!(w, " passed=\"{}\"", judge.passed()).unwrap();
+    write!(w, " failed=\"{}\"", judge.failed()).unwrap();
+    write!(w, " cannot-judge=\"{}\"", judge.cannot_judge()).unwrap();
+    write!(w, " undelivered=\"{}\"", judge.undelivered()).unwrap();
+    write!(w, " skipped=\"{}\"", judge.skipped()).unwrap();
+    if let Some(retries) = judge.retries() {
+        write!(w, " retries=\"{retries}\"").unwrap();
+    }
+    for (name, count) in [
+        ("errors-elided", judge.errors_elided()),
+        ("failed-elided", judge.failed_elided()),
+    ] {
+        if count > 0 {
+            write!(w, " {name}=\"{count}\"").unwrap();
+        }
+    }
+    if judge.undelivered_by_cause().is_empty()
+        && judge.errors().is_empty()
+        && judge.failed_trials().is_empty()
+    {
+        writeln!(w, "/>").unwrap();
+        return;
+    }
+    writeln!(w, ">").unwrap();
+    for (cause, count) in judge.undelivered_by_cause() {
+        writeln!(
+            w,
+            "        <undelivered cause=\"{}\" count=\"{count}\"/>",
+            escape_attr(cause)
+        )
+        .unwrap();
+    }
+    for error in judge.errors() {
+        write!(w, "        <error trial=\"{}\"", error.trial).unwrap();
+        if let Some(status) = error.status {
+            write!(w, " status=\"{status}\"").unwrap();
+        }
+        writeln!(w, " message=\"{}\"/>", escape_attr(&error.message)).unwrap();
+    }
+    for failed in judge.failed_trials() {
+        writeln!(
+            w,
+            "        <failed-trial trial=\"{}\" input-index=\"{}\">",
+            failed.trial, failed.input_index
+        )
+        .unwrap();
+        writeln!(
+            w,
+            "          <reasoning>{}</reasoning>",
+            escape_text(&failed.reasoning)
+        )
+        .unwrap();
+        writeln!(w, "        </failed-trial>").unwrap();
+    }
+    writeln!(w, "      </judge>").unwrap();
+}
+
 /// The `<verdict>`: the overall test verdict over the enforced dimensions
 /// and — when one rule decided every enforced dimension — that rule; for a
 /// refused configuration, the ordered configuration-error list and no
-/// value.
+/// value; for a run stopped on a judge's defect, the reason alone.
 fn write_verdict(w: &mut String, record: &VerdictRecord) {
     write!(w, "  <verdict").unwrap();
     if let Some(verdict) = record.verdict() {
@@ -577,7 +717,7 @@ fn write_verdict(w: &mut String, record: &VerdictRecord) {
         if let Some(rule) = record.single_decision_rule() {
             write_rule(w, rule);
         }
-    } else {
+    } else if record.is_refused() {
         let codes: Vec<&str> = record
             .configuration_errors()
             .iter()
@@ -596,9 +736,23 @@ fn write_verdict(w: &mut String, record: &VerdictRecord) {
 // XML escaping
 // ---------------------------------------------------------------------------
 
+/// The text with every character XML 1.0 cannot carry replaced by U+FFFD: a
+/// model's reasoning and a provider's error body are written by others, and
+/// one control character would make the whole document unreadable.
+pub(super) fn xml_text(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\t' | '\n' | '\r' => c,
+            '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => char::REPLACEMENT_CHARACTER,
+            _ => c,
+        })
+        .collect()
+}
+
 /// Escapes special characters for use in XML attribute values.
 fn escape_attr(text: &str) -> String {
-    text.replace('&', "&amp;")
+    xml_text(text)
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
@@ -607,7 +761,8 @@ fn escape_attr(text: &str) -> String {
 
 /// Escapes special characters for use in XML text content.
 fn escape_text(text: &str) -> String {
-    text.replace('&', "&amp;")
+    xml_text(text)
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
@@ -975,9 +1130,9 @@ mod tests {
     }
 
     #[test]
-    fn a_record_states_schema_1_11_and_its_methodology() {
+    fn a_record_states_its_schema_version_and_its_methodology() {
         let xml = VerdictXmlWriter::write_record(&pass_record(), Some("2026-04-01T12:00:00Z"));
-        assert!(xml.contains("version=\"1.11\""));
+        assert!(xml.contains("version=\"1.12\""));
         assert!(xml.contains("methodology-version=\"1.7.1\""));
         assert!(xml.contains(
             "<criterion id=\"result\" verdict=\"PASS\" pass=\"97\" fail=\"3\" \

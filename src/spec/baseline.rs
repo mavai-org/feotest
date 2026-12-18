@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::model::TokenRow;
+
 /// A baseline specification produced by a measure experiment.
 ///
 /// Contains all data needed to derive a threshold for probabilistic testing:
@@ -60,9 +62,24 @@ pub struct BaselineSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expiration: Option<ExpirationBlock>,
 
+    /// What the run ran under, recorded and never compared: each judge's
+    /// full configuration, its retry and pacing included, keyed
+    /// `judge:<name>:<key>`. What is compared is the judge's fingerprint,
+    /// in [`covariates`](Self::covariates).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provenance: BTreeMap<String, String>,
+
     /// Integrity hash of the spec content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_fingerprint: Option<String>,
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+pub(crate) const fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Execution details within a baseline spec.
@@ -78,6 +95,11 @@ pub struct ExecutionBlock {
     /// Why execution terminated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub termination_reason: Option<String>,
+
+    /// The judge whose budget ran out, when one ended the run. Absent, an
+    /// exhausted budget was the service under test's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_owner: Option<String>,
 }
 
 /// Derived requirements within a baseline spec.
@@ -102,6 +124,11 @@ pub struct StatisticsBlock {
 
     /// Raw failure count.
     pub failures: u32,
+
+    /// Trials no criterion failed and on which a judge gave no verdict:
+    /// neither successes nor failures. Absent means 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub undecided: u32,
 
     /// Distribution of failures by postcondition check name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +171,11 @@ pub struct CriterionStatistics {
 
     /// Raw failure count for this criterion.
     pub failures: u32,
+
+    /// Trials of this criterion on which a judge gave no verdict, never
+    /// counted among the failures. Absent means 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub undecided: u32,
 
     /// Distribution of this criterion's failures by postcondition check name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -273,6 +305,11 @@ pub struct CostBlock {
 
     /// Average tokens per sample.
     pub avg_tokens_per_sample: u64,
+
+    /// The token ledger, a row per caller and model. A judge's tokens are
+    /// here and in no other figure.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<TokenRow>,
 }
 
 /// Errors that can occur when loading a baseline spec from YAML.
@@ -355,6 +392,7 @@ impl BaselineSpec {
             statistics,
             cost: None,
             expiration: None,
+            provenance: BTreeMap::new(),
             content_fingerprint: None,
         }
     }
@@ -443,6 +481,7 @@ mod tests {
                 samples_planned: 1000,
                 samples_executed: 1000,
                 termination_reason: Some("COMPLETED".to_string()),
+                budget_owner: None,
             },
             RequirementsBlock {
                 min_pass_rate: 0.7512,
@@ -455,6 +494,7 @@ mod tests {
                 },
                 successes: 777,
                 failures: 223,
+                undecided: 0,
                 failure_distribution: None,
                 latency_distribution: None,
                 per_criterion: None,
@@ -489,6 +529,7 @@ mod tests {
                 },
                 successes: 950,
                 failures: 50,
+                undecided: 0,
                 failure_distribution: None,
                 normative_judgement: None,
             },
@@ -519,6 +560,7 @@ mod tests {
                 },
                 successes: 983,
                 failures: 17,
+                undecided: 0,
                 failure_distribution: None,
                 normative_judgement: Some(NormativeJudgementBlock {
                     state: NormativeJudgementState::Failed,

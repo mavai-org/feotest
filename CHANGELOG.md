@@ -7,8 +7,143 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- **`ServiceContract::invoke` returns `Result<Self::Output, InvokeError>`**
+  instead of `Result<Self::Output, Defect>`. `InvokeError::Undelivered`
+  carries a delivery cause (`unreachable`, `client-deadline`,
+  `peer-timeout`, `server-error`, `unusable-response`, `rate-limited`) or a
+  rejection's status, and is a failed sample for every criterion, keyed
+  `undelivered: <cause>`, while the run goes on; `InvokeError::Defect`
+  aborts the run as `Defect` did. Every contract changes its signature
+  line; `?` on a `Defect` still works, and an explicit
+  `Err(Defect::new(..))` becomes `Err(Defect::new(..).into())`. A service
+  answering 429 is therefore a failed sample with the cause `rate-limited`,
+  not an abort. `Undelivered` and `DeliveryCause` move to `feotest::model`
+  (still re-exported from `feotest::judging`).
+- **`Cost::record(Usage)` replaces `Cost::record_tokens(u64)`.** A
+  language-model call records `Usage::of(provider, model, input, output)`;
+  a service that is not a language model records `Usage::unsplit(total)`.
+  `Cost::new` takes the caller's name. A run keeps every call in one
+  `TokenLedger`, a row per caller (the service or a judge) and model, read
+  from `ContractExecutionResult::ledger()`; budgets compare against the
+  caller's total, as before.
+- **Every check of a criterion is evaluated.** Before, the first failing
+  check ended the criterion for the sample. Now each check runs, in
+  declaration order, each failure is recorded
+  (`CriterionSampleResult::violations`; `reason()` is the first), and each
+  is counted in the failure distribution, so a sample may add more than
+  one entry to it. A criterion's pass rate and verdict do not change. A
+  check with a side effect, or one that assumed an earlier check had
+  passed, now runs where it did not before.
+- `ServiceContract::Input` must be `'static`, and the engines evaluate a
+  `Sample` (input, response, judged input, expected) through
+  `Criteria::evaluate_sample`. `Criteria::evaluate(output, expected)`
+  remains for criteria that read no input.
+- `ExecutionEngine::run_contract` takes the judges' token budgets, and its
+  sample closure returns `Result<SampleEvaluation, SampleAbort>`;
+  `SampleEvaluation` gains the sample's service and judge tokens and its
+  failed delivery, with `SampleEvaluation::new(results, elapsed)` for the
+  common case.
+
+### Added
+
+- **Judged criteria.** A criterion's chain takes a judge beside
+  `satisfies`: `judged_by(judge)` for the whole response, and
+  `judged(Judging::by(judge).response(..).rubric(..))` for a chosen part
+  of it, a rubric drawn from the input, or both. A judge
+  (`feotest::judging::Judge`) reads the input as the contract's new
+  `judged_input` gives it, the response and the rubric, and answers pass,
+  fail or cannot-judge. Declaration order is evaluation order: a judge is
+  not asked once a check before it has failed the trial, and is counted
+  skipped, so a judge written after the cheap checks is paid for only on
+  the responses that passed them. A contract with a judged criterion and
+  no `judged_input` for some input is refused before the first sample.
+- **`LanguageModelJudge`**, behind the new optional feature
+  `language-model-judge` (which enables `ureq`): a judge backed by a
+  language model, with `provider`, `model`, `system_prompt`,
+  `request_template`, `temperature`, `top_p`, `max_tokens`, `deadline`,
+  `retry`, `pacing` and `token_budget`. The endpoint and the credential
+  come from the environment (`MAVAI_LLM_ENDPOINT`, `MAVAI_LLM_API_KEY` or
+  the provider's own variable, `MAVAI_LLM_MODEL`). Three stock
+  instructions are bundled (`judge/equivalent@1`,
+  `judge/answers-the-question@1`, `judge/refused@1`). They are starting
+  points and carry no claim of accuracy for any domain; a criterion that
+  uses one against its statement about the rubric is refused in `build()`.
+- **`ScriptedJudge`** answers from a closure, in the core crate, so a
+  contract with a judged criterion is tested without a model or the
+  feature.
+- **`satisfies_per_input`**, with `ServiceContract::per_input`: a
+  deterministic check that sees the input as well as the response.
+- The user guide has a section on judged criteria (Part 5): declaring
+  one, the cost of declaration order, undecided trials, configuring a
+  judge, and holding a judge to a contract of its own.
+- **Undecided trials are decided both ways.** A trial on which a judge gave
+  no verdict, and no check failed, is undecided: never a pass and never a
+  failure. A criterion's rule is applied with its undecided trials counted
+  as fails and as passes (a baseline-derived criterion at the two extremes
+  over the baseline's undecided trials and the test's); if the two agree
+  that is the verdict, otherwise the row is INCONCLUSIVE with the cause
+  `decided-by-judge-failures`. `CriterionRow` gains `undecided()` and
+  `cause()`, and its total counts undecided trials. Early termination
+  waits for both counts to agree. `measure` records undecided trials in
+  the baseline beside successes and failures, whole-contract and per
+  criterion.
+- **A judge's tokens are its own.** They never count against the service's
+  budgets or appear in its token figures. A judge may declare a token
+  budget (`Judge::token_budget`, set on a language-model judge with
+  `token_budget`); before each sample the run stops if one is spent, the
+  termination names the judge (`TerminationInfo::budget_owner`), and the
+  verdict, like every criterion's, is INCONCLUSIVE with the warning
+  `JUDGE_BUDGET_EXHAUSTED`: nothing is decided at the truncated count.
+- **A judge that cannot be used stops the run naming the judge**
+  (`JudgeDefect`): "judge '<name>' cannot be used as configured: <error>;
+  the run stopped". A probabilistic test then returns a record of what it
+  had counted, with the termination reason `JUDGE_DEFECT` and no verdict
+  (`VerdictRecord::is_stopped_on_judge_defect`), as a refused configuration
+  does; `passed()` is false and every assertion on the record panics naming
+  the judge. `VerdictRecord::is_refused` is true of a refused configuration
+  only. An experiment panics. `Defect` carries the HTTP status where there
+  was one.
+- **The verdict record states what each judge did.** `CriterionRow::judges`
+  has one `JudgeActivity` per judge the criterion names: its counts, its
+  undelivered judgements by cause, the retries it used where it declares
+  any, the first three errors, and its reasoning on the first three trials
+  it failed, each with the count left out. `CostSummary::tokens` has a row
+  per caller and model, the service's and the judges' told apart.
+- A service's recorded duration is its invocation alone: a judge's time is
+  never in it.
+- **A judge is part of a run's identity.** Each judge a contract's criteria
+  name is a configuration covariate, `judge:<name>`, valued by its
+  fingerprint: in the baseline and its filename, in baseline selection, and
+  in the verdict's disclosure. A changed judge fails selection; the warning
+  names it and asks for a new measurement, and the baseline-derived
+  criteria are INCONCLUSIVE. A run the baseline would size stops before the
+  first sample instead. A judge's retry, pacing and token budget are not in
+  the fingerprint; `Judge::configuration` states the full configuration,
+  which `measure` records in the baseline's new `provenance` block, never
+  compared. `CovariateDeclaration::judge(name)` declares the same covariate
+  on a judge's own contract.
+
 ### Changed
 
+- **Verdict XML moves to schema 1.12**, which is additive: a record without
+  a judge changes only in its version, its `<tokens>` rows and, when its own
+  budget ended the run, `on-exhausted`. A `<criterion>` states its
+  `undecided` trials, the `cause` `decided-by-judge-failures` and one
+  `<judge>` per judge; `<cost>` has a `<tokens>` row per caller and model;
+  `<termination>` states `budget-owner`, `on-exhausted` and the reason
+  `JUDGE_DEFECT`. A criterion with undecided trials states no
+  `observed-rate`, and its record no `<statistics>` of it, since two counts
+  decided it. Characters XML cannot carry are replaced in the XML and JUnit
+  output.
+- The baseline, explore and optimize files state the token rows
+  (`cost.tokens`) and the judge whose budget ended the run
+  (`execution.budgetOwner`); the explore and optimize files also state each
+  criterion's `undecided` trials. Each is absent when there is nothing to
+  state.
+- `ExecutionEngine::run_contract` returns `Err(StoppedRun)`, which carries
+  the `SampleAbort` and what the run had counted.
 - **Verdict XML moves to schema 1.11**, and a zero-failures criterion is
   never presented as a rate or a threshold (Statistical Companion §1.4.5).
   Its `<criterion>` row states `mode="observational"` and its counts alone,
@@ -29,6 +164,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Conformance
 
+- The vendored oracle catches up to mavai-R **v0.17.1**, with the verdict
+  schema 1.12, the explore and optimize schemas, and the informational
+  `judged_criterion_verdict` suite. Twenty-four of its 26 cases are asserted
+  in full, its verdict and matching cases through the production path. The
+  other two need optional checks, which feotest does not have, so the suite
+  stays outside the committed scope and is still reported as unaddressed.
 - The vendored oracle catches up to mavai-R **v0.16.3**, whose manifest
   changes only its fixture version, and vendors the informational
   `criterion_verdict_observational` suite: its zero-failures cases run

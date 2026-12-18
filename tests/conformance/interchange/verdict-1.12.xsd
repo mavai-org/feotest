@@ -48,7 +48,7 @@
       <xs:element name="postcondition-standings" type="tns:PostconditionStandingsType" minOccurs="0"/>
       <xs:element name="verdict"      type="tns:VerdictType"/>
     </xs:all>
-    <!-- version: "1.0", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10" or "1.11". 1.2 emitters set version="1.2"
+    <!-- version: "1.0", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10", "1.11" or "1.12". 1.2 emitters set version="1.2"
          when <per-criterion> content is populated; otherwise stay
          at "1.0" so consumers inspecting the version attribute
          remain correctly informed. 1.3 emitters set version="1.3":
@@ -248,6 +248,32 @@
          element; permissive readers may continue to ignore it when
          encountered in 1.1-shaped content from older emitters in
          service. -->
+    <!-- 1.12 changes (judged criteria, and three additions for every
+         service; amendments 2026-12-02). Additive: a 1.11 record whose
+         version reads "1.12" is a 1.12 record.
+
+         <criterion> gains the optional @undecided, the trials on which a
+         judge gave no verdict (never counted in @fail; @total is then
+         pass + fail + undecided), the optional @cause of an INCONCLUSIVE
+         row (decided-by-judge-failures: the row's rule gave different
+         results with the undecided trials counted as fails and as
+         passes), and one <judge> child per judge the criterion names:
+         its service name, its configuration fingerprint, its counts, its
+         undelivered judgements by delivery cause, the first error
+         messages of failed judge requests, and the reasoning of the
+         trials it failed. A standings <row> gains @cannot-judge and
+         @judge-undelivered.
+
+         For every service: the delivery cause rate-limited (an HTTP 429);
+         <tokens> rows in <cost>, one per caller and model, the four
+         attributes of <cost> keeping their meaning, the service under
+         test only; <retry> in <execution>, the declared policy and the
+         trials settled only at a later attempt; @budget-owner on
+         <termination>, the service or judge whose budget ran out, absent
+         meaning the service under test; and the termination reason
+         JUDGE_DEFECT, a judge that could not be used as configured, whose
+         record carries no verdict value (an emitter obligation, as for
+         CONFIGURATION_REFUSED). -->
     <xs:attribute name="version"        type="xs:string"   use="required"/>
     <xs:attribute name="methodology-version" type="tns:MethodologyVersionType" use="required"/>
     <xs:attribute name="timestamp"      type="xs:dateTime"  use="required"/>
@@ -269,6 +295,10 @@
        =================================================================== -->
 
   <xs:complexType name="ExecutionType">
+    <!-- 1.12: present when the service under test declares retry. -->
+    <xs:sequence>
+      <xs:element name="retry" type="tns:RetryType" minOccurs="0"/>
+    </xs:sequence>
     <xs:attribute name="planned-samples"  type="xs:int"    use="required"/>
     <xs:attribute name="samples-executed" type="xs:int"    use="required"/>
     <xs:attribute name="successes"        type="xs:int"    use="required"/>
@@ -277,6 +307,22 @@
     <xs:attribute name="intent"           type="tns:IntentEnum" use="required"/>
     <xs:attribute name="confidence"       type="xs:double" use="required"/>
     <xs:attribute name="warmup"           type="xs:int"    use="optional"/>
+  </xs:complexType>
+
+  <!-- 1.12: the declared retry policy (mavai-services/1 SII.3) and what it
+       was used for. Each <needed> states how many trials were settled
+       only at that attempt, so the first-attempt success rate follows. -->
+  <xs:complexType name="RetryType">
+    <xs:sequence>
+      <xs:element name="needed" type="tns:RetryNeededType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="attempts" type="xs:positiveInteger"    use="required"/>
+    <xs:attribute name="delay-ms" type="xs:nonNegativeInteger" use="optional"/>
+  </xs:complexType>
+
+  <xs:complexType name="RetryNeededType">
+    <xs:attribute name="attempt" type="xs:positiveInteger"    use="required"/>
+    <xs:attribute name="trials"  type="xs:nonNegativeInteger" use="required"/>
   </xs:complexType>
 
   <xs:simpleType name="IntentEnum">
@@ -376,7 +422,10 @@
 
   <!-- The delivery causes @name may carry when @kind is "delivery":
        unreachable | client-deadline | peer-timeout | server-error |
-       unusable-response. No emitter states a cause it cannot know —
+       unusable-response | rate-limited (1.12: the service answered
+       HTTP 429). This schema does not enforce the list; the baseline,
+       explore and optimize schemas do, and a test holds their lists
+       equal. No emitter states a cause it cannot know —
        `client-deadline` says this framework stopped waiting, which only a
        framework holding its own deadline may claim, and `peer-timeout`
        says the peer stated that it did; two facts one `timeout` token
@@ -627,6 +676,9 @@
     <!-- 1.9: the exhaustion behaviour applied; present exactly when
          @reason is a budget exhaustion. -->
     <xs:attribute name="on-exhausted" type="tns:OnExhaustedEnum" use="optional"/>
+    <!-- 1.12: the service or judge whose budget ran out; stated only when
+         @reason is a budget exhaustion. Absent: the service under test. -->
+    <xs:attribute name="budget-owner" type="xs:string"           use="optional"/>
   </xs:complexType>
 
   <!-- 1.9: the exhaustion behaviours (mavai-services/1 §II.8). -->
@@ -647,6 +699,10 @@
       <xs:enumeration value="TOKEN_BUDGET_EXHAUSTED"/>
       <!-- 1.7: the configuration was refused before any sample ran. -->
       <xs:enumeration value="CONFIGURATION_REFUSED"/>
+      <!-- 1.12: a judge could not be used as configured and the run
+           stopped; @detail names the judge, the status and the
+           provider's message. The record carries no verdict value. -->
+      <xs:enumeration value="JUDGE_DEFECT"/>
     </xs:restriction>
   </xs:simpleType>
 
@@ -655,11 +711,36 @@
        =================================================================== -->
 
   <xs:complexType name="CostType">
+    <!-- 1.12: the token ledger, one row per caller and model. -->
+    <xs:sequence>
+      <xs:element name="tokens" type="tns:TokenRowType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
     <xs:attribute name="total-time-ms"         type="xs:long" use="required"/>
     <xs:attribute name="total-tokens"          type="xs:long" use="required"/>
     <xs:attribute name="avg-time-per-sample-ms" type="xs:long" use="required"/>
     <xs:attribute name="avg-tokens-per-sample" type="xs:long" use="required"/>
   </xs:complexType>
+
+  <!-- 1.12: the calls of one caller on one model. @input and @output are
+       counted apart; @unsplit holds tokens reported as one number. A row
+       states the split, the unsplit total, or both (an emitter
+       obligation). @model is `unnamed` where the caller names none. -->
+  <xs:complexType name="TokenRowType">
+    <xs:attribute name="caller"   type="xs:string"           use="required"/>
+    <xs:attribute name="kind"     type="tns:TokenCallerKindEnum" use="required"/>
+    <xs:attribute name="provider" type="xs:string"           use="optional"/>
+    <xs:attribute name="model"    type="xs:string"           use="required"/>
+    <xs:attribute name="input"    type="xs:nonNegativeInteger" use="optional"/>
+    <xs:attribute name="output"   type="xs:nonNegativeInteger" use="optional"/>
+    <xs:attribute name="unsplit"  type="xs:nonNegativeInteger" use="optional"/>
+  </xs:complexType>
+
+  <xs:simpleType name="TokenCallerKindEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="service"/>
+      <xs:enumeration value="judge"/>
+    </xs:restriction>
+  </xs:simpleType>
 
   <!-- ===================================================================
        Warnings
@@ -823,6 +904,10 @@
   </xs:complexType>
 
   <xs:complexType name="CriterionRowType">
+    <!-- 1.12: one <judge> per judge the criterion names. -->
+    <xs:sequence>
+      <xs:element name="judge" type="tns:JudgeType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
     <xs:attribute name="id"            type="xs:string"       use="required"/>
     <xs:attribute name="verdict"       type="tns:VerdictEnum" use="required"/>
     <xs:attribute name="pass"          type="xs:int"          use="required"/>
@@ -851,6 +936,61 @@
          @decision-rule, @decision-rule-version or @required-pass (an
          emitter obligation). -->
     <xs:attribute name="mode"                  type="tns:CriterionModeEnum" use="optional"/>
+    <!-- 1.12: trials on which a judge gave no verdict. Never counted in
+         @fail; absent means 0. Not the retired per-trial @inconclusive. -->
+    <xs:attribute name="undecided"             type="xs:nonNegativeInteger" use="optional"/>
+    <!-- 1.12: why an INCONCLUSIVE row is inconclusive, where the cause is
+         one this vocabulary names. -->
+    <xs:attribute name="cause"                 type="tns:InconclusiveCauseEnum" use="optional"/>
+  </xs:complexType>
+
+  <xs:simpleType name="InconclusiveCauseEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="decided-by-judge-failures"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- 1.12: what one judge did in this criterion. Everything here is
+       written by the framework; a renderer formats it. The judge's
+       tokens are its <tokens> rows in <cost>, not repeated here. -->
+  <xs:complexType name="JudgeType">
+    <xs:sequence>
+      <xs:element name="undelivered"  type="tns:JudgeUndeliveredType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="error"        type="tns:JudgeErrorType"       minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="failed-trial" type="tns:JudgeFailedTrialType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="name"          type="xs:string"             use="required"/>
+    <!-- The value of the run's judge:<name> covariate, and the
+         fingerprint the judge's own contracts record. -->
+    <xs:attribute name="fingerprint"   type="xs:string"             use="required"/>
+    <xs:attribute name="passed"        type="xs:nonNegativeInteger" use="required"/>
+    <xs:attribute name="failed"        type="xs:nonNegativeInteger" use="required"/>
+    <xs:attribute name="cannot-judge"  type="xs:nonNegativeInteger" use="required"/>
+    <xs:attribute name="undelivered"   type="xs:nonNegativeInteger" use="required"/>
+    <xs:attribute name="skipped"       type="xs:nonNegativeInteger" use="required"/>
+    <xs:attribute name="retries"       type="xs:nonNegativeInteger" use="optional"/>
+    <!-- Counts beyond the emitter's cap on <error> and <failed-trial>. -->
+    <xs:attribute name="errors-elided" type="xs:nonNegativeInteger" use="optional"/>
+    <xs:attribute name="failed-elided" type="xs:nonNegativeInteger" use="optional"/>
+  </xs:complexType>
+
+  <xs:complexType name="JudgeUndeliveredType">
+    <xs:attribute name="cause" type="xs:string"             use="required"/>
+    <xs:attribute name="count" type="xs:nonNegativeInteger" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="JudgeErrorType">
+    <xs:attribute name="trial"   type="xs:nonNegativeInteger" use="required"/>
+    <xs:attribute name="status"  type="xs:int"                use="optional"/>
+    <xs:attribute name="message" type="xs:string"             use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="JudgeFailedTrialType">
+    <xs:sequence>
+      <xs:element name="reasoning" type="xs:string"/>
+    </xs:sequence>
+    <xs:attribute name="trial"       type="xs:nonNegativeInteger" use="required"/>
+    <xs:attribute name="input-index" type="xs:nonNegativeInteger" use="optional"/>
   </xs:complexType>
 
   <!-- 1.11: Criterion Mode. inferential: the criterion estimates its rate
@@ -941,6 +1081,10 @@
     <xs:attribute name="passed"            type="xs:int"                    use="required"/>
     <xs:attribute name="failed"            type="xs:int"                    use="required"/>
     <xs:attribute name="skipped"           type="xs:int"                    use="required"/>
+    <!-- 1.12: on a judged check's row, trials the judge left undecided,
+         by cause. Absent means 0. -->
+    <xs:attribute name="cannot-judge"      type="xs:nonNegativeInteger"     use="optional"/>
+    <xs:attribute name="judge-undelivered" type="xs:nonNegativeInteger"     use="optional"/>
     <xs:attribute name="observed-fraction" type="tns:ObservedFractionType"  use="required"/>
     <xs:attribute name="path"              type="tns:BoundedIdentityType"   use="optional"/>
     <xs:attribute name="form"              type="tns:BoundedIdentityType"   use="optional"/>
