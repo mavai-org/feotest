@@ -28,6 +28,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `TokenLedger`, a row per caller (the service or a judge) and model, read
   from `ContractExecutionResult::ledger()`; budgets compare against the
   caller's total, as before.
+- **Every check of a criterion is evaluated.** Before, the first failing
+  check ended the criterion for the sample. Now each check runs, in
+  declaration order, each failure is recorded
+  (`CriterionSampleResult::violations`; `reason()` is the first), and each
+  is counted in the failure distribution, so a sample may add more than
+  one entry to it. A criterion's pass rate and verdict do not change. A
+  check with a side effect, or one that assumed an earlier check had
+  passed, now runs where it did not before.
+- `ServiceContract::Input` must be `'static`, and the engines evaluate a
+  `Sample` (input, response, judged input, expected) through
+  `Criteria::evaluate_sample`. `Criteria::evaluate(output, expected)`
+  remains for criteria that read no input.
 - `ExecutionEngine::run_contract` takes the judges' token budgets, and its
   sample closure returns `Result<SampleEvaluation, SampleAbort>`;
   `SampleEvaluation` gains the sample's service and judge tokens and its
@@ -36,6 +48,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Judged criteria.** A criterion's chain takes a judge beside
+  `satisfies`: `judged_by(judge)` for the whole response, and
+  `judged(Judging::by(judge).response(..).rubric(..))` for a chosen part
+  of it, a rubric drawn from the input, or both. A judge
+  (`feotest::judging::Judge`) reads the input as the contract's new
+  `judged_input` gives it, the response and the rubric, and answers pass,
+  fail or cannot-judge. Declaration order is evaluation order: a judge is
+  not asked once a check before it has failed the trial, and is counted
+  skipped, so a judge written after the cheap checks is paid for only on
+  the responses that passed them. A contract with a judged criterion and
+  no `judged_input` for some input is refused before the first sample.
+- **`LanguageModelJudge`**, behind the new optional feature
+  `language-model-judge` (which enables `ureq`): a judge backed by a
+  language model, with `provider`, `model`, `system_prompt`,
+  `request_template`, `temperature`, `top_p`, `max_tokens`, `deadline`,
+  `retry`, `pacing` and `token_budget`. The endpoint and the credential
+  come from the environment (`MAVAI_LLM_ENDPOINT`, `MAVAI_LLM_API_KEY` or
+  the provider's own variable, `MAVAI_LLM_MODEL`). Three stock
+  instructions are bundled (`judge/equivalent@1`,
+  `judge/answers-the-question@1`, `judge/refused@1`). They are starting
+  points and carry no claim of accuracy for any domain; a criterion that
+  uses one against its statement about the rubric is refused in `build()`.
+- **`ScriptedJudge`** answers from a closure, in the core crate, so a
+  contract with a judged criterion is tested without a model or the
+  feature.
+- **`satisfies_per_input`**, with `ServiceContract::per_input`: a
+  deterministic check that sees the input as well as the response.
+- The user guide has a section on judged criteria (Part 5): declaring
+  one, the cost of declaration order, undecided trials, configuring a
+  judge, and holding a judge to a contract of its own.
 - **Undecided trials are decided both ways.** A trial on which a judge gave
   no verdict, and no check failed, is undecided: never a pass and never a
   failure. A criterion's rule is applied with its undecided trials counted

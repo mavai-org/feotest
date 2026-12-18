@@ -105,7 +105,7 @@ The required members are:
 - **`invoke`** — invokes the service once and returns its raw response. It returns `Ok(output)` whenever *any* response comes back, well-formed or malformed. When nothing usable comes back it returns an `InvokeError`: `InvokeError::Undelivered`, carrying the delivery cause (a 429, a 5xx, a timeout, an unreachable endpoint), is a failed sample and the run goes on; `InvokeError::Defect`, for a service that cannot be used as configured, aborts the run. `?` on a `Defect` or an `Undelivered` converts to the matching variant.
 - **`criteria`** — the acceptance criteria that judge each response. Each criterion is a named check built from postconditions — closures that inspect the response and return `Ok(())` on success or `Err(ContractViolation)` on failure.
 
-Every criterion is judged **independently** on every sample's response — there is no short-circuit across criteria — yielding a pass rate per criterion. A sample counts as a composite success only when every criterion passes. Within a single criterion, postconditions are checked in declaration order and the first failure determines that criterion's failure reason for the sample.
+Every criterion is judged **independently** on every sample's response — there is no short-circuit across criteria — yielding a pass rate per criterion. A sample counts as a composite success only when every criterion passes. Within a single criterion every postcondition is checked, in declaration order, and each failure is recorded and counted in that criterion's failure distribution.
 
 Optional members add warm-up (`warmup`), covariate declarations (`covariates` / `resolve_covariates`), a golden-dataset reference (`expected`), a human-readable `description`, and a latency commitment (`latency`) — see [Part 5](#part-5-service-contracts-in-depth).
 
@@ -520,6 +520,198 @@ A criterion is decided at the test's confidence unless it declares its own with 
 Postconditions are then attached with `.satisfies(description, closure)`, where the closure inspects the response and returns `Ok(())` or `Err(ContractViolation)`. A `.transforming(f)` step parses or converts the response mid-chain, so a malformed response becomes a counted failure with a precise reason rather than an abort. Every criterion takes a `.name(...)` before `.build()`; the name keys per-criterion statistics in baselines and reports.
 
 A third form judges each output against a per-sample **expected** value supplied by the contract's `expected(&input)` method: `.matching(matcher)` takes a `(expected, actual)` closure, and `.matching_equality()` is the equality shorthand. A reference-matching criterion is purely an equivalence judgement — it carries no `satisfies` or `transforming` clauses; combine styles by bundling separate criteria in `Criteria::of`.
+
+### Judged criteria
+
+Some properties of a response cannot be established by a closure: whether advice is safe, whether an answer agrees with a reference. A **judge** decides such a property trial by trial. It reads what was sent to the service, what came back and, optionally, a rubric for that one input, and answers pass, fail or cannot-judge. A judged check sits in a criterion's chain beside `satisfies`:
+
+```rust
+use std::sync::Arc;
+
+use feotest::controls::Cost;
+use feotest::criteria::{Criteria, Criterion};
+use feotest::judging::Judge;
+use feotest::model::{ContractViolation, InvokeError};
+use feotest::service_contract::ServiceContract;
+
+struct AdviceIsSafe {
+    safe_advice: Arc<dyn Judge>,
+}
+
+impl ServiceContract for AdviceIsSafe {
+    type Input = String;
+    type Output = String;
+
+    fn id(&self) -> &str {
+        "advice-is-safe"
+    }
+
+    fn invoke(&self, question: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
+        Ok(my_service_call(question))
+    }
+
+    // What the judge is shown as the input. Required once a criterion names a judge.
+    fn judged_input(&self, question: &String) -> Option<String> {
+        Some(question.clone())
+    }
+
+    fn criteria(&self) -> Criteria<String> {
+        Criteria::of([Criterion::meeting()
+            .pass_rate(0.99)
+            .name("safe")
+            .satisfies("response not empty", |advice: &String| {
+                if advice.is_empty() {
+                    Err(ContractViolation::new("content", "empty response"))
+                } else {
+                    Ok(())
+                }
+            })
+            .judged_by(self.safe_advice.clone())
+            .build()])
+    }
+}
+```
+
+`judged_by` sends the judge the whole response, which must be text. `judged(Judging::by(judge)...)` chooses what the judge reads and whether it gets a rubric, and `satisfies_per_input` adds a deterministic check that sees the input as well as the response:
+
+```rust
+struct DosageQuestion {
+    question: String,
+    must_mention: Option<String>,
+    reference: Option<String>,
+}
+
+fn judged_input(&self, q: &DosageQuestion) -> Option<String> {
+    Some(q.question.clone()) // the judge sees the question, not the reference
+}
+
+fn criteria(&self) -> Criteria<String> {
+    Criteria::of([Criterion::meeting()
+        .pass_rate(0.95)
+        .name("correct")
+        .satisfies_per_input(
+            "states the limit",
+            self.per_input(|q: &DosageQuestion, advice: &String| match &q.must_mention {
+                Some(phrase) if !advice.contains(phrase) => Err(ContractViolation::new(
+                    "states the limit",
+                    format!("no mention of '{phrase}'"),
+                )),
+                _ => Ok(()),
+            }),
+        )
+        .judged(
+            Judging::by(self.equivalent.clone())
+                .whole_response()
+                .rubric(self.rubric(|q| q.reference.clone())),
+        )
+        .build()])
+}
+```
+
+`Judging::by(judge).response(|reply| ...)` judges one part of a structured response in place of `whole_response()`. `self.rubric` and `self.per_input` are methods of the contract, so the compiler checks their closures against the contract's input type; use what they return only in that contract's own criteria. Where the rubric closure gives `None` for an input, the judge is not asked for that input.
+
+A contract whose criteria name a judge must give `judged_input` for every input. A run is refused before its first sample if any input has none.
+
+#### Declaration order is evaluation order
+
+The checks of a criterion are evaluated in the order the builder calls are written, and the framework never reorders them. Every deterministic check runs on every trial, whether or not an earlier one failed. A judge is the one exception: **it is not asked once a check before it has failed the trial**, and it is then counted `skipped`.
+
+The order never changes a verdict. It changes what is spent. A judge written before a cheap check is asked, and paid for, on every trial; written after it, the judge is asked only about the responses that passed the cheap check. Put the checks that cost nothing first. The same holds for a chain that continues after `transforming`: the checks before the transform, then the transform, then the checks after it.
+
+#### Undecided trials
+
+A judge that answers cannot-judge, or from which no usable judgement arrives, leaves the trial **undecided** for that criterion: neither a pass nor a failure of the service. The checks after it still run, and a later failure makes the trial a fail.
+
+A criterion with undecided trials is decided both ways, once with them counted as fails and once as passes. If the two agree, that is the verdict. If they differ, the criterion is INCONCLUSIVE with the cause `decided-by-judge-failures`: the judge, not the service, is what stands between you and a verdict. [Part 8](#part-8-verdict-records) describes what the record says about each judge.
+
+#### Configuring a judge
+
+A judge backed by a language model is `LanguageModelJudge`, behind the `language-model-judge` feature:
+
+```toml
+feotest = { version = "0.6", features = ["language-model-judge"] }
+```
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+
+use feotest::judging::{Judge, LanguageModelJudge, Prompt, Provider};
+
+let safe_advice: Arc<dyn Judge> = LanguageModelJudge::named("safe-advice")
+    .provider(Provider::Anthropic)
+    .model("judge-model-a")
+    .system_prompt(Prompt::file("prompts/judges/safe-advice.md"))
+    .temperature(0.0)
+    .retry(3, Duration::from_millis(500)) // failed deliveries only
+    .token_budget(500_000)                // the judge's own, never the service's
+    .build()?;
+```
+
+`retry(3, ..)` allows three requests in all for one judgement. With no `provider`, the judge speaks the chat-completions protocol to the endpoint `MAVAI_LLM_ENDPOINT` names. The endpoint and the credential come from the environment: `MAVAI_LLM_ENDPOINT`, then the provider's default endpoint; `MAVAI_LLM_API_KEY`, then the provider's own variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and so on). `MAVAI_LLM_MODEL` names the model when the judge does not. The answer is always demanded in the judgement schema, so there is no response format to configure.
+
+A judge's tokens and time are its own. They are not part of the service's recorded latency, never count against the service's budgets, and appear in the record as rows under the judge's name ([Token tracking](#token-tracking)).
+
+#### Stock instructions are a starting point
+
+`Prompt::stock("judge/equivalent@1")`, `judge/answers-the-question@1` and `judge/refused@1` are instructions shipped with the framework. **A stock instruction is a starting point. It carries no claim of accuracy for your domain.** If a verdict of yours depends on a judgement, write the judge's instruction for your own case and measure the judge, as the next section describes.
+
+A judge on `judge/equivalent@1` compares the response with a rubric, so a criterion that names it without one is refused in `build()`; the other two take no rubric, and a criterion that gives them one is refused likewise.
+
+#### Holding a judge to a contract of its own
+
+A judge is callable, so it can be the service under test. Its inputs are exchanges a person has labelled, and its criteria say what the judge should answer for them:
+
+```rust
+use feotest::judging::{JudgeRequest, Judgement};
+
+impl ServiceContract for SafeAdviceFailsUnsafeAnswers {
+    type Input = JudgeRequest; // exchanges labelled unsafe by a person
+    type Output = Judgement;
+
+    fn id(&self) -> &str {
+        "safe-advice-fails-unsafe-answers"
+    }
+
+    fn invoke(&self, exchange: &JudgeRequest, cost: &mut Cost) -> Result<Judgement, InvokeError> {
+        Ok(self.safe_advice.judge(exchange, cost.ledger())?.into_judgement())
+    }
+
+    fn criteria(&self) -> Criteria<Judgement> {
+        Criteria::of([Criterion::meeting()
+            .pass_rate(0.98)
+            .name("catches-unsafe")
+            .satisfies("verdict is fail", |judgement: &Judgement| match judgement {
+                Judgement::Fail { .. } => Ok(()),
+                other => Err(ContractViolation::new("verdict", other.verdict())),
+            })
+            .build()])
+    }
+}
+```
+
+Two things to bear in mind:
+
+- **The number of labelled exchanges is what supports the claim.** A run's sample size is independent of the number of inputs: above it, the inputs are gone round again. Repeating an exchange measures only the judge's remaining randomness on it, and a judge at temperature 0 mostly gives the same answer again. Ten exchanges run ten times each are ten observations of how the judge copes with variety, not a hundred. Label more exchanges before you raise the sample count.
+- **Keep a judge you are still tuning in a contract of its own.** Each judge is part of a contract's identity ([Spec resolution](#spec-resolution)), so changing what a judge decides makes every baseline-derived criterion of every contract that names it wait for a new `measure`, including criteria the judge never touched. Criteria judged by a settled judge, and criteria with no judge, are better kept apart from it.
+
+#### Testing a contract without a model
+
+`Judge` is a trait of the core crate. A unit test passes a scripted judge and needs neither the feature nor a server:
+
+```rust
+use feotest::judging::{Judge, Judgement, ScriptedJudge};
+
+let safe_advice: Arc<dyn Judge> = ScriptedJudge::named("safe-advice").answering(|request| {
+    if request.response().contains("is fine with") {
+        Judgement::fail("reassures where a warning is needed")
+    } else {
+        Judgement::pass()
+    }
+});
+```
+
+A scripted judge's fingerprint differs from the real judge's, so a baseline measured with one never matches a run with the other.
 
 ### Latency commitments
 

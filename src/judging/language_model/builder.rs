@@ -48,6 +48,11 @@ impl Prompt {
     }
 
     /// A stock instruction, by its identifier.
+    ///
+    /// A stock instruction is a starting point and carries no claim of
+    /// accuracy for your domain. Where a verdict depends on the judgement,
+    /// write the judge's instruction for your own case and measure the judge
+    /// with a contract whose service under test is the judge.
     #[must_use]
     pub fn stock(identifier: impl Into<String>) -> Self {
         Self::Stock(identifier.into())

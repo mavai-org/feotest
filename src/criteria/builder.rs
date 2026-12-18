@@ -121,7 +121,10 @@ pub struct Constrained;
 /// Builder for a criterion whose postconditions judge the output `O` directly.
 ///
 /// Add a name and `satisfies` postconditions, optionally switch to a
-/// transformed value with `transforming`, then `build`. Before the first
+/// transformed value with `transforming`, then `build`. The checks are
+/// evaluated in the order they are added, every one of them, except that a
+/// judge is not asked once a check before it has failed the trial: the
+/// order changes no verdict, only what is spent on judges. Before the first
 /// `satisfies`, the criterion may instead be turned into a reference-matching
 /// one with `matching` / `matching_equality`; these terminals are reachable
 /// only in the [`Open`] state, so the two styles cannot be mixed on one
@@ -254,6 +257,12 @@ impl<O: 'static, S> CriterionBuild<O, S> {
     /// [`judged_input`](crate::service_contract::ServiceContract::judged_input)
     /// gives it and the response. It is not asked once a check before it has
     /// failed the trial; a trial it cannot decide is undecided.
+    ///
+    /// Declaration order is evaluation order: the checks of a criterion run
+    /// in the order these calls are written, and a judge is asked on every
+    /// trial that no check before it has failed. Write the checks that cost
+    /// nothing before the judge, and it is asked, and paid for, only on the
+    /// responses that passed them. The order never changes a verdict.
     #[must_use]
     pub fn judged_by(self, judge: Arc<dyn Judge>) -> CriterionBuild<O, Constrained>
     where
@@ -263,7 +272,9 @@ impl<O: 'static, S> CriterionBuild<O, S> {
     }
 
     /// Asks a judge about a chosen part of the response, with a rubric, or
-    /// both: see [`Judging`].
+    /// both: see [`Judging`]. As with [`judged_by`](Self::judged_by),
+    /// declaration order is evaluation order, and decides what the judge
+    /// costs.
     #[must_use]
     pub fn judged(self, judging: JudgedPart<O>) -> CriterionBuild<O, Constrained> {
         self.constrained(Check::Judged(judging))
