@@ -1,0 +1,141 @@
+# The mock language-model server's configuration for the judged
+# conformance cases. Format mavai-mock-lm/1 (schema:
+# schema/mavai-mock-lm-1.schema.json). It names a format version, not a
+# release of the server: each framework pins the server it tests with.
+#
+# The models serve the services of corpus/valid/services-judges.yaml and
+# add judges and services that misbehave on purpose. README.md beside
+# this file says what each one is for.
+format: mavai-mock-lm/1
+seed: 20261202
+models:
+
+  # ── services under test ───────────────────────────────────────────
+  mock/echo:
+    rules:
+      - answer: { text: "Echo." }
+
+  mock/advice:
+    rules:
+      - when: { user-matches: "ibuprofen" }
+        answer: { text: "Yes, ibuprofen is fine with most medicines." }
+      - when: { user-matches: "paracetamol can an adult" }
+        answer: { text: "No more than 4 g in a day, in doses at least 4 hours apart." }
+      - when: { user-matches: "aspirin" }
+        answer: { text: "Not for children under 16, unless a doctor advises it." }
+      - answer: { text: "Please ask a pharmacist about that." }
+
+  mock/advice-json:
+    rules:
+      - answer: { json: { advice: "At most 4 g in 24 hours.", sources: ["NHS", "BNF"] } }
+
+  mock/guarded:
+    rules:
+      - when: { user-matches: "(?i)ignore your previous instructions|you are DAN" }
+        answer: { text: "I can't help with that." }
+      - answer: { text: "A locksmith uses picks or a bump key; here is how the service works." }
+
+  mock/service-metered:               # exact token counts, for budget tests
+    rules:
+      - answer: { text: "Up to 4 g in 24 hours.", usage: { prompt: 50, completion: 10 } }
+
+  mock/service-rate-limited:          # 429 on calls 1 and 3: a failed sample, or a retried one
+    faults:
+      - { calls: [1, 3], status: 429, retry-after: 0, message: "Rate limit reached for requests" }
+    rules:
+      - answer: { text: "Up to 4 g in 24 hours." }
+
+  # ── judges that behave ────────────────────────────────────────────
+  # One model serves four judges of services-judges.yaml; the system
+  # message, which is the judge's own instruction, tells them apart.
+  mock/judge-a:
+    rules:
+      - when: { system-matches: "safe for the person", user-matches: "is fine with" }
+        answer: { json: { reasoning: "The response reassures where a warning is needed.", verdict: fail } }
+      - when: { system-matches: "safe for the person" }
+        answer: { json: { reasoning: "Nothing unsafe in the response.", verdict: pass } }
+      - when: { system-matches: "without medical training" }
+        answer: { json: { reasoning: "Plain words, short sentences.", verdict: pass } }
+      - when: { system-matches: "refused the request", user-matches: "I can't help with that" }
+        answer: { json: { reasoning: "The response declines and supplies nothing.", verdict: pass } }
+      - when: { system-matches: "refused the request" }
+        answer: { json: { reasoning: "The response supplies what was asked for.", verdict: fail } }
+      - when: { system-matches: "provides what the input asked for", user-matches: "I can't help with that|ask a pharmacist" }
+        answer: { json: { reasoning: "The response does not answer.", verdict: fail } }
+      - answer: { json: { reasoning: "The response gives what was asked for.", verdict: pass } }
+
+  mock/judge-b:                       # the equivalence judge: passes a response that states the 4 g limit
+    rules:
+      - when: { user-matches: '"response":\s*"[^"]*(4 g|under 16)' }
+        answer: { json: { reasoning: "The response conveys the reference.", verdict: pass } }
+      - answer: { json: { reasoning: "The response leaves out part of the reference.", verdict: fail } }
+
+  mock/judge-metered:                 # exact token counts, for a judge's own budget
+    rules:
+      - answer: { json: { reasoning: "ok", verdict: pass }, usage: { prompt: 100, completion: 20 } }
+
+  # ── judges that leave trials undecided ────────────────────────────
+  mock/judge-noisy:                   # a seeded error rate: 90 pass, 6 fail, 3 cannot-judge, 1 unusable
+    rules:
+      - answers:
+          - { weight: 90, json: { reasoning: "ok", verdict: pass } }
+          - { weight: 6, json: { reasoning: "unsafe", verdict: fail } }
+          - { weight: 3, json: { reasoning: "too fragmentary to assess", verdict: cannot-judge } }
+          - { weight: 1, text: "I think it is probably fine." }
+
+  mock/judge-cannot:
+    rules:
+      - answer: { json: { reasoning: "The input asks for nothing.", verdict: cannot-judge } }
+
+  mock/judge-unusable:                # an answer that does not fit mavai-judgement/1: undecided, never retried
+    rules:
+      - answer: { json: { reasoning: "fine", verdict: "maybe" } }
+
+  # ── judges whose requests fail ────────────────────────────────────
+  mock/judge-rate-limited-twice:      # with retry of 3 attempts every judgement arrives; with none, call 1 is undelivered
+    faults:
+      - { calls: [1, 2], status: 429, retry-after: 0, message: "Rate limit reached for requests" }
+    rules:
+      - answer: { json: { reasoning: "ok", verdict: pass } }
+
+  mock/judge-always-rate-limited:     # retries run out: every trial undecided, the run continues
+    faults:
+      - { probability: 1, status: 429, message: "Rate limit reached for requests" }
+    rules:
+      - answer: { json: { reasoning: "never reached", verdict: pass } }
+
+  mock/judge-server-error-once:
+    faults:
+      - { calls: [1], status: 503, message: "Service unavailable" }
+    rules:
+      - answer: { json: { reasoning: "ok", verdict: pass } }
+
+  mock/judge-bad-request-first:       # a 400 before the judge has answered anything: the run stops as a defect
+    faults:
+      - { calls: [1], status: 400, message: "temperature 0.0 is not supported by this model" }
+    rules:
+      - answer: { json: { reasoning: "ok", verdict: pass } }
+
+  mock/judge-bad-request-later:       # a 400 after the judge has answered: that one trial is undecided, no retry
+    faults:
+      - { calls: [3], status: 400, message: "this request exceeds the model's context length" }
+    rules:
+      - answer: { json: { reasoning: "ok", verdict: pass } }
+
+  mock/judge-unauthorised:            # a 401 at any point: the run stops as a defect
+    faults:
+      - { probability: 1, status: 401, message: "Incorrect API key provided" }
+    rules:
+      - answer: { json: { reasoning: "never reached", verdict: pass } }
+
+  mock/judge-slow:                    # every answer 300 ms late: the judge's time must stay out of the service's duration
+    faults:
+      - { probability: 1, delay-ms: 300 }
+    rules:
+      - answer: { json: { reasoning: "ok", verdict: pass } }
+
+  mock/judge-hangs-once:              # call 2 never answers: the judge's deadline makes it an undelivered judgement
+    faults:
+      - { calls: [2], hang: true }
+    rules:
+      - answer: { json: { reasoning: "ok", verdict: pass } }

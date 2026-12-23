@@ -12,6 +12,8 @@ mod builder;
 mod judge;
 mod provider;
 #[cfg(test)]
+mod released_server;
+#[cfg(test)]
 mod test_server;
 #[cfg(test)]
 mod tests;

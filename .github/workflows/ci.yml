@@ -35,6 +35,16 @@ jobs:
       - name: Test
         run: cargo nextest run --workspace --locked
 
+      - name: Judge tests against the released mock language-model server
+        env:
+          MAVAI_MOCK_LM_BIN: ${{ runner.temp }}/mavai-mock-lm
+        run: |
+          curl -fsSL --retry 3 --max-time 120 -o "$MAVAI_MOCK_LM_BIN" \
+            https://github.com/mavai-org/mavai-mock-lm/releases/download/v0.1.0/mavai-mock-lm-x86_64-unknown-linux-gnu
+          echo "6b9281e1a11e5b46cb2a0e5c41f5042f0b6dfd27eafb725f10f323b7cefff35e  $MAVAI_MOCK_LM_BIN" | sha256sum -c -
+          chmod +x "$MAVAI_MOCK_LM_BIN"
+          cargo test --locked --features language-model-judge --lib released_server:: -- --ignored
+
       # nextest does not run doc-tests; run them separately.
       - name: Doc-tests
         run: cargo test --workspace --doc --locked
