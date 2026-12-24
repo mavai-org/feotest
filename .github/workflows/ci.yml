@@ -42,3 +42,6 @@ jobs:
       # nextest does not run doc-tests; run them separately.
       - name: Doc-tests
         run: cargo test --workspace --doc --locked
+
+      - name: Test packaged crates as a downstream consumer
+        run: python3 scripts/check-packaged-consumer.py

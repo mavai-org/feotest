@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (breaking)
 
+- `feotest-macros` 0.2.0 generates service contracts with the new `InvokeError` return type.
+
 - **`ServiceContract::invoke` returns `Result<Self::Output, InvokeError>`**
   instead of `Result<Self::Output, Defect>`. `InvokeError::Undelivered`
   carries a delivery cause (`unreachable`, `client-deadline`,
