@@ -40,7 +40,7 @@ language-model-judge = ["dep:ureq"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-feotest-macros = { path = "feotest-macros", version = "0.1.0" }
+feotest-macros = { path = "feotest-macros", version = "0.2.0" }
 include_dir = "0.7"
 inventory = "0.3"
 # Exact rational recomputation at a decision boundary (Statistical Companion
