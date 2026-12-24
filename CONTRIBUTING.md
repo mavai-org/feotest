@@ -60,10 +60,10 @@ possible.
 
 ### Judge tests with the released mock server
 
-Set `MAVAI_MOCK_LM_BIN` to the executable from the [mavai-mock-lm 0.1.0 release](https://github.com/mavai-org/mavai-mock-lm/releases/tag/v0.1.0) for your platform, verified against its SHA256SUMS. Run:
+Run the judge integration tests with the pinned crates.io dev-dependency:
 
 ```sh
-cargo test --locked --features language-model-judge --lib released_server:: -- --ignored
+cargo test --locked --features language-model-judge --lib released_server::
 ```
 
-Each test starts its own server on loopback with the judged fixture from mavai-R v0.17.1. CI downloads the pinned Linux binary and runs this group explicitly. No provider credentials are needed.
+Each test starts its own in-process server on loopback with the judged fixture from mavai-R v0.17.1.

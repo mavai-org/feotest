@@ -424,7 +424,7 @@ checksum = "37909eebbb50d72f9059c3b6d82c0463f2ff062c9e95845c43a6c9c0355411be"
 
 [[package]]
 name = "feotest"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "approx",
  "clap",
@@ -433,6 +433,7 @@ dependencies = [
  "insta",
  "inventory",
  "jsonschema",
+ "mavai-mock-lm",
  "md-5",
  "num-bigint",
  "serde",
@@ -1125,6 +1126,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mavai-mock-lm"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e3451f66de15070ce8072e3ef31674a8d740f3142451d90a7ca72a13ad42bde"
+dependencies = [
+ "httparse",
+ "regex",
+ "ryu-js",
+ "serde_json",
+ "serde_yaml",
+ "sha2",
+]
+
+[[package]]
 name = "md-5"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1675,6 +1690,12 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "ryu-js"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
 name = "safe_arch"

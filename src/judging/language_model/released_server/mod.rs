@@ -1,4 +1,4 @@
-//! End-to-end tests run in CI with the pinned mock server executable.
+//! End-to-end tests run in CI with the pinned in-process mock server.
 mod fixture;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,7 +25,6 @@ fn assessor(model: &str) -> LanguageModelJudgeBuilder {
 }
 
 #[test]
-#[ignore = "requires MAVAI_MOCK_LM_BIN; exercised by CI"]
 fn every_golden_message_reaches_the_server() {
     let server = Server::start();
     let model = "mock/judge-a";
@@ -134,7 +133,6 @@ fn run(
 }
 
 #[test]
-#[ignore = "requires MAVAI_MOCK_LM_BIN; exercised by CI"]
 fn judge_budget_and_rubric_belong_to_the_judge() {
     let server = Server::start();
     let result = run(&server, assessor("mock/judge-metered").token_budget(200), 6);
@@ -175,7 +173,6 @@ fn judge_budget_and_rubric_belong_to_the_judge() {
 }
 
 #[test]
-#[ignore = "requires MAVAI_MOCK_LM_BIN; exercised by CI"]
 fn judge_delay_is_excluded_from_service_latency() {
     let server = Server::start();
     let start = Instant::now();
@@ -188,7 +185,6 @@ fn judge_delay_is_excluded_from_service_latency() {
 }
 
 #[test]
-#[ignore = "requires MAVAI_MOCK_LM_BIN; exercised by CI"]
 fn delivery_failures_and_rejections_follow_the_declared_policy() {
     for (model, attempts, passed, undelivered, cannot, calls) in [
         ("mock/judge-rate-limited-twice", 3, 3, 0, 0, 5),
@@ -230,7 +226,6 @@ fn delivery_failures_and_rejections_follow_the_declared_policy() {
 }
 
 #[test]
-#[ignore = "requires MAVAI_MOCK_LM_BIN; exercised by CI"]
 fn first_bad_request_and_unauthorised_stop_the_run() {
     for (model, status) in [
         ("mock/judge-bad-request-first", 400),
@@ -251,7 +246,6 @@ fn first_bad_request_and_unauthorised_stop_the_run() {
 }
 
 #[test]
-#[ignore = "requires MAVAI_MOCK_LM_BIN; exercised by CI"]
 fn stock_equivalence_judge_passes_and_fails_against_a_reference() {
     let server = Server::start();
     let judge = server.judge(
