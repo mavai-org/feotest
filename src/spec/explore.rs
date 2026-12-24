@@ -17,10 +17,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::experiment::{ContractExecutionResult, ExploreResult};
-use crate::spec::baseline::{CostBlock, ExecutionBlock};
+use crate::spec::baseline::{CostBlock, ExecutionBlock, is_zero};
 use crate::spec::common::{
-    FailureDistributionEntry, build_cost_block, build_failure_distribution, build_failure_entries,
-    now_iso8601, round4,
+    FailureDistributionEntry, build_cost_block, build_execution_block, build_failure_distribution,
+    build_failure_entries, now_iso8601, round4,
 };
 use crate::spec::keys;
 use crate::spec::projection::{SampleProjection, format_projections};
@@ -155,6 +155,11 @@ pub struct ExplorationCriterionBlock {
 
     /// Number of trials where this criterion failed.
     pub fail: u32,
+
+    /// Number of trials on which a judge gave no verdict; absent when none.
+    /// Never counted in `fail`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub undecided: u32,
 
     /// This criterion's failures as a sequence of bounded entries, in the
     /// same shape as the run-level distribution. Omitted when it would
@@ -304,11 +309,7 @@ impl ExploreSpecWriter {
             experiment_id: experiment_id.map(str::to_owned),
             configuration: Some(config_name.to_owned()),
             factors: factors.cloned().unwrap_or_default(),
-            execution: ExecutionBlock {
-                samples_planned: summary.samples_planned(),
-                samples_executed: summary.samples_executed(),
-                termination_reason: Some(summary.termination().reason().to_string()),
-            },
+            execution: build_execution_block(summary, summary.samples_planned()),
             statistics: ExplorationStatisticsBlock {
                 observed: round4(summary.observed_pass_rate()),
                 successes: summary.successes(),
@@ -347,6 +348,7 @@ pub(crate) fn build_criteria_blocks(
                         observed_pass_rate: round4(counts.pass_rate().unwrap_or(0.0)),
                         pass: counts.pass(),
                         fail: counts.fail(),
+                        undecided: counts.undecided(),
                         failure_distribution: criterion_failure_entries(counts),
                     },
                 )
@@ -457,6 +459,7 @@ mod tests {
                 samples_planned: 5,
                 samples_executed: 5,
                 termination_reason: Some("COMPLETED".to_owned()),
+                budget_owner: None,
             },
             statistics: ExplorationStatisticsBlock {
                 observed: 0.8,
@@ -496,6 +499,7 @@ mod tests {
                 samples_planned: 5,
                 samples_executed: 5,
                 termination_reason: None,
+                budget_owner: None,
             },
             statistics: ExplorationStatisticsBlock {
                 observed: 1.0,
@@ -527,6 +531,7 @@ mod tests {
                 samples_planned: 5,
                 samples_executed: 5,
                 termination_reason: None,
+                budget_owner: None,
             },
             statistics: ExplorationStatisticsBlock {
                 observed: 1.0,
@@ -564,6 +569,7 @@ mod tests {
                 samples_planned: 5,
                 samples_executed: 5,
                 termination_reason: None,
+                budget_owner: None,
             },
             statistics: ExplorationStatisticsBlock {
                 observed: 1.0,
@@ -597,6 +603,7 @@ mod tests {
                 samples_planned: 5,
                 samples_executed: 5,
                 termination_reason: None,
+                budget_owner: None,
             },
             statistics: ExplorationStatisticsBlock {
                 observed: 0.8,

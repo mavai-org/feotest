@@ -304,6 +304,7 @@ mod tests {
                 samples_planned: 100,
                 samples_executed: 100,
                 termination_reason: Some("COMPLETED".to_string()),
+                budget_owner: None,
             },
             RequirementsBlock {
                 min_pass_rate: 0.85,
@@ -316,6 +317,7 @@ mod tests {
                 },
                 successes: 90,
                 failures: 10,
+                undecided: 0,
                 failure_distribution: None,
                 latency_distribution: None,
                 per_criterion: None,
@@ -347,6 +349,7 @@ mod tests {
                     },
                     successes: 90,
                     failures: 10,
+                    undecided: 0,
                     failure_distribution: None,
                     normative_judgement: Some(NormativeJudgementBlock {
                         state: NormativeJudgementState::Failed,

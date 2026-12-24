@@ -57,3 +57,13 @@ possible.
 - Ensure all commits are signed off (see above).
 - Run `cargo test` and `cargo clippy` locally before opening the pull request.
 - Reference any related issue in the pull request description.
+
+### Judge tests with the released mock server
+
+Run the judge integration tests with the pinned crates.io dev-dependency:
+
+```sh
+cargo test --locked --features language-model-judge --lib released_server::
+```
+
+Each test starts its own in-process server on loopback with the judged fixture from mavai-R v0.17.1.

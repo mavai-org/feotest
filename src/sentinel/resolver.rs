@@ -239,6 +239,7 @@ mod tests {
                 samples_planned: 100,
                 samples_executed: 100,
                 termination_reason: Some("COMPLETED".to_owned()),
+                budget_owner: None,
             },
             RequirementsBlock {
                 min_pass_rate: 0.90,
@@ -251,6 +252,7 @@ mod tests {
                 },
                 successes: 95,
                 failures: 5,
+                undecided: 0,
                 failure_distribution: None,
                 latency_distribution: None,
                 per_criterion: None,

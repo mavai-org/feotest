@@ -13,6 +13,7 @@ use crate::model::outcome::ContractViolation;
 pub struct SampleAggregate {
     successes: u32,
     failures: u32,
+    undecided: u32,
     failure_distribution: Vec<(String, u32)>,
     total_elapsed: Duration,
     successful_latencies: Vec<Duration>,
@@ -28,6 +29,7 @@ impl SampleAggregate {
         Self {
             successes: 0,
             failures: 0,
+            undecided: 0,
             failure_distribution: Vec::new(),
             total_elapsed: Duration::ZERO,
             successful_latencies: Vec::new(),
@@ -42,6 +44,13 @@ impl SampleAggregate {
         self.successes += 1;
         self.total_elapsed += elapsed;
         self.successful_latencies.push(elapsed);
+    }
+
+    /// Records a trial that did not definitely fail and on which a judge
+    /// gave no verdict: neither a success nor a failure of the service.
+    pub fn record_undecided(&mut self, elapsed: Duration) {
+        self.undecided += 1;
+        self.total_elapsed += elapsed;
     }
 
     /// Post-warmup successful-response latencies in observation order.
@@ -89,10 +98,10 @@ impl SampleAggregate {
         }
     }
 
-    /// Total number of trials recorded.
+    /// Total number of trials recorded, undecided trials included.
     #[must_use]
     pub const fn total(&self) -> u32 {
-        self.successes + self.failures
+        self.successes + self.failures + self.undecided
     }
 
     /// Number of successful trials.
@@ -107,7 +116,15 @@ impl SampleAggregate {
         self.failures
     }
 
-    /// Observed success rate, or 0.0 if no trials recorded.
+    /// Number of undecided trials: no criterion failed, and a judge gave no
+    /// verdict.
+    #[must_use]
+    pub const fn undecided(&self) -> u32 {
+        self.undecided
+    }
+
+    /// Observed success rate over every trial, or 0.0 if no trials
+    /// recorded.
     #[must_use]
     pub fn success_rate(&self) -> f64 {
         if self.total() == 0 {

@@ -94,6 +94,14 @@ impl CovariateProfile {
         format!("{window_start:02}:00/4h")
     }
 
+    /// This profile with `more` entries after its own.
+    #[must_use]
+    pub(crate) fn extended(&self, more: &[(String, String)]) -> Self {
+        let mut entries = self.entries.clone();
+        entries.extend(more.iter().cloned());
+        Self { entries }
+    }
+
     /// Returns the value for a covariate key, if present.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&str> {

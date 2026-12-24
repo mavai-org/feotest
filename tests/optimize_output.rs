@@ -6,7 +6,7 @@ use feotest::experiment::{
     ContractExecutionResult, FactorMutator, IterationRecord, Objective, OptimizeExperiment, Scorer,
     TerminationReason,
 };
-use feotest::model::Defect;
+use feotest::model::InvokeError;
 use feotest::service_contract::ServiceContract;
 use feotest::spec::optimization::OptimizationSpec;
 use serde::Serialize;
@@ -32,7 +32,7 @@ impl ServiceContract for Service {
         "service"
     }
 
-    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, Defect> {
+    fn invoke(&self, input: &String, _cost: &mut Cost) -> Result<String, InvokeError> {
         Ok(input.clone())
     }
 

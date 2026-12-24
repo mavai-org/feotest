@@ -1,6 +1,6 @@
 {
   "manifestVersion": 2,
-  "fixtureVersion": "0.16.3",
+  "fixtureVersion": "0.17.1",
   "methodologyVersion": "1.7.1",
   "fixtureSchemaVersion": 2,
   "decisionRules": [
@@ -31,7 +31,7 @@
   ],
   "configurationErrors": ["TEST_LARGER_THAN_BASELINE", "COMPLIANCE_INFEASIBLE"],
   "familyMandatory": ["wilson_ci", "wilson_lower", "regression_decision", "compliance_decision", "latency_threshold", "feasibility", "power_analysis", "verdict"],
-  "familyMandatoryRationale": "Methodology 1.5.0 replaced the three decision rules and the mandatory roster with them; 1.6.0 keeps both and changes only which verdicts bind (every assertion enforced by default). The roster is the methodological spine of the three rules: the Wilson interval and lower bound (kept as descriptive primitives; no rule decides with them), the empirical-regression verdict (regression/fisher), the normative-compliance verdict (compliance/exact-binomial), the latency threshold (latency/precedence), the feasibility gate and exact sizing of the compliance rule, the exact power of the regression rule, and the verdict suite encoding both ruled rules. Every mandatory decision suite carries its refusal cases, so both configuration errors are binding through them. threshold_derivation (the regression cutoff without a verdict, and the threshold-first inversion), risk_driven_sizing (exact sizing of the regression rule against a declared tolerance, with its refusals), latency_percentile (the nearest-rank primitive), latency_percentile_minimums and latency_compliance_decision (explicit latency requirements enforced under latency/compliance-exact-binomial) remain published and optional: a framework that implements the feature must consume the suite. criterion_verdict_inferential, criterion_verdict_observational, composite_verdict, baseline_object and multi_criteria_scenario_consult_advice are informational. Withdrawn with the 1.4.1 rules: latency_threshold_bootstrap (a comparison of the withdrawn order-statistic bound); the 1.4.1 fixtures remain reproducible from the v0.10.13 release assets.",
+  "familyMandatoryRationale": "Methodology 1.5.0 replaced the three decision rules and the mandatory roster with them; 1.6.0 keeps both and changes only which verdicts bind (every assertion enforced by default). The roster is the methodological spine of the three rules: the Wilson interval and lower bound (kept as descriptive primitives; no rule decides with them), the empirical-regression verdict (regression/fisher), the normative-compliance verdict (compliance/exact-binomial), the latency threshold (latency/precedence), the feasibility gate and exact sizing of the compliance rule, the exact power of the regression rule, and the verdict suite encoding both ruled rules. Every mandatory decision suite carries its refusal cases, so both configuration errors are binding through them. threshold_derivation (the regression cutoff without a verdict, and the threshold-first inversion), risk_driven_sizing (exact sizing of the regression rule against a declared tolerance, with its refusals), latency_percentile (the nearest-rank primitive), latency_percentile_minimums and latency_compliance_decision (explicit latency requirements enforced under latency/compliance-exact-binomial) remain published and optional: a framework that implements the feature must consume the suite. criterion_verdict_inferential, criterion_verdict_observational, composite_verdict, judged_criterion_verdict (the ruled rules applied to two counts where a judge leaves trials undecided; no rule is new), baseline_object and multi_criteria_scenario_consult_advice are informational. Withdrawn with the 1.4.1 rules: latency_threshold_bootstrap (a comparison of the withdrawn order-statistic bound); the 1.4.1 fixtures remain reproducible from the v0.10.13 release assets.",
   "suites": {
     "baseline_object": {
       "file": "baseline_object.json",
@@ -115,6 +115,25 @@
       "bindingFields": ["criterion", "feasible", "minimum_samples"],
       "informationalFields": {},
       "md5": "2880d091366dbd992e2549676e00cf47"
+    },
+    "judged_criterion_verdict": {
+      "file": "judged_criterion_verdict.json",
+      "tolerance": 0,
+      "decisionRules": [
+        {
+          "id": "compliance/exact-binomial",
+          "version": 1
+        },
+        {
+          "id": "regression/fisher",
+          "version": 1
+        }
+      ],
+      "caseCount": 26,
+      "cases": ["compliance_no_undecided_pass", "compliance_undecided_both_pass", "compliance_undecided_both_fail", "compliance_undecided_disagree_inconclusive", "compliance_boundary_one_undecided", "observational_no_undecided_pass", "observational_failed_trial_fails_both_ways", "observational_undecided_only_inconclusive", "observational_zero_trials", "regression_no_undecided_either_side", "regression_extremes_agree_pass", "regression_extremes_agree_fail", "regression_extremes_disagree_inconclusive", "regression_baseline_undecided_only", "trial_all_pass", "trial_definite_fail_skips_later_judge", "trial_judge_before_cheap_check_is_asked", "trial_undecided_then_definite_fail", "trial_undecided_only", "trial_second_judge_skipped_after_first_fails", "trial_optional_failure_within_slack", "trial_optional_failures_beyond_slack", "trial_every_deterministic_check_is_evaluated", "matching_same_judge", "matching_changed_judge_is_non_match", "matching_changed_judge_retry_is_still_match"],
+      "bindingFields": ["cause", "changed", "match", "n_c", "required_pass_undecided_as_fails", "required_pass_undecided_as_passes", "result", "standings", "verdict", "verdict_undecided_as_fails", "verdict_undecided_as_passes"],
+      "informationalFields": {},
+      "md5": "aa14e2ee6932723279e6a90a7c3f011f"
     },
     "latency_compliance_decision": {
       "file": "latency_compliance_decision.json",

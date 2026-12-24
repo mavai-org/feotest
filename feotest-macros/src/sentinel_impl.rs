@@ -302,7 +302,7 @@ fn emit_test_invoker(
                     &self,
                     _input: &::std::string::String,
                     _cost: &mut ::feotest::controls::Cost,
-                ) -> ::core::result::Result<bool, ::feotest::model::Defect> {
+                ) -> ::core::result::Result<bool, ::feotest::model::InvokeError> {
                     ::core::result::Result::Ok(self.spec.#method_name())
                 }
                 fn criteria(&self) -> ::feotest::criteria::Criteria<bool> {
@@ -523,7 +523,7 @@ fn emit_experiment(
                     &self,
                     _input: &::std::string::String,
                     _cost: &mut ::feotest::controls::Cost,
-                ) -> ::core::result::Result<bool, ::feotest::model::Defect> {
+                ) -> ::core::result::Result<bool, ::feotest::model::InvokeError> {
                     ::core::result::Result::Ok(self.spec.#method_name())
                 }
                 fn criteria(&self) -> ::feotest::criteria::Criteria<bool> {

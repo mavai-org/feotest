@@ -88,7 +88,7 @@ impl ServiceContract for ScenarioContract {
         &self,
         input: &String,
         _cost: &mut feotest::controls::Cost,
-    ) -> Result<String, feotest::model::Defect> {
+    ) -> Result<String, feotest::model::InvokeError> {
         std::thread::sleep(self.sleep);
         Ok(input.clone())
     }
@@ -229,7 +229,7 @@ fn assert_validates(xml: &str) {
     std::fs::write(file.path(), xml).unwrap();
     let schema = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/conformance/interchange/verdict-1.11.xsd"
+        "/tests/conformance/interchange/verdict-1.12.xsd"
     );
     match Command::new("xmllint")
         .args(["--noout", "--schema", schema])

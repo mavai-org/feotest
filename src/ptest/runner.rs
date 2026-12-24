@@ -8,9 +8,14 @@
 //! Companion §1.4.6, §12.6). An advisory dimension is decided exactly as an
 //! enforced one and reported beside the test verdict.
 
-use crate::controls::{Cost, ExecutionConfig, TokenRecorder};
-use crate::criteria::{Criteria, CriterionTarget};
-use crate::experiment::{ContractExecutionResult, ExecutionEngine, SampleEvaluation};
+use std::sync::Arc;
+
+use crate::controls::{ExecutionConfig, TokenRecorder};
+use crate::criteria::{Criteria, CriterionCounts, CriterionTarget};
+use crate::experiment::{
+    ContractExecutionResult, ExecutionEngine, SampleAbort, judge_budgets, sample_contract,
+};
+use crate::judging::{Judge, JudgeDefect};
 use crate::latency::{
     ConstraintConfidence, LatencyCriterion, LatencyDimension, ResolvedLatencyConstraint, resolver,
 };
@@ -19,13 +24,14 @@ use crate::model::{
     TerminationInfo, TerminationReason, TestIdentity, TestIntent, ThresholdOrigin, Warning,
 };
 use crate::ptest::approach::{self, CriterionBaselineTally, RunPlan};
+use crate::ptest::baseline::{Resolution, changed_judge_notice};
 use crate::ptest::builder::ThresholdApproach;
 use crate::ptest::diagnostics;
 use crate::ptest::disclosure;
 use crate::ptest::judge::{self, CriterionContext};
 use crate::ptest::preflight::{self, Configuration, RefusedPart, Requirement};
-use crate::service_contract::CovariateContext;
 use crate::service_contract::ServiceContract;
+use crate::service_contract::{CovariateContext, JudgeIdentity, require_judged_input};
 use crate::spec::{BaselineSpec, SpecResolver};
 use crate::statistics::decision::{DimensionDecisions, compose_overall_verdict};
 use crate::statistics::feasibility::feasibility_check;
@@ -34,8 +40,8 @@ use crate::statistics::rules::{EnforcementMode, alpha_from_confidence};
 use crate::statistics::smoke::smoke_required_pass;
 use crate::statistics::types::ConfidenceLevel;
 use crate::verdict::{
-    AssertionEnforcement, BaselineProvenance, CriterionRow, FunctionalAssessment, SpecProvenance,
-    Verdict, VerdictRecord,
+    AssertionEnforcement, BaselineProvenance, CriterionRow, FunctionalAssessment, JudgeActivity,
+    SpecProvenance, Verdict, VerdictRecord,
 };
 
 /// What constitutes acceptable service behaviour.
@@ -139,9 +145,14 @@ fn resolve_baseline(
     baseline: BaselineContext,
     service_contract_id: &str,
     warnings: &mut Vec<Warning>,
-) -> Option<BaselineSpec> {
-    baseline.pre_resolved_spec.or_else(|| {
-        baseline.spec_resolver.as_ref().and_then(|resolver| {
+) -> Resolution {
+    if baseline.pre_resolved_spec.is_some() {
+        return Resolution::found(baseline.pre_resolved_spec);
+    }
+    baseline
+        .spec_resolver
+        .as_ref()
+        .map_or_else(Resolution::default, |resolver| {
             crate::ptest::baseline::resolve(
                 resolver,
                 service_contract_id,
@@ -149,7 +160,36 @@ fn resolve_baseline(
                 warnings,
             )
         })
-    })
+}
+
+/// The functional dimension's mode for resolving the plan and the
+/// criteria's baseline tallies. A baseline that a changed judge
+/// invalidates leaves the empirical criteria INCONCLUSIVE, as an advisory
+/// dimension would, instead of stopping the run for want of a baseline:
+/// the cause is known and the notice names it.
+///
+/// # Panics
+///
+/// Panics, with the notice, when a judge changed and the approach needs
+/// the baseline to size the run.
+fn baseline_mode(
+    approach: &ThresholdApproach,
+    changed_judges: &[String],
+    functional: EnforcementMode,
+) -> EnforcementMode {
+    if changed_judges.is_empty() {
+        return functional;
+    }
+    if matches!(
+        approach,
+        ThresholdApproach::ConfidenceFirst { .. } | ThresholdApproach::RiskDriven { .. }
+    ) {
+        panic!(
+            "the run cannot be sized: {}",
+            changed_judge_notice(changed_judges)
+        );
+    }
+    EnforcementMode::Advisory
 }
 
 /// Everything resolved before the first sample: the baseline, the plan, the
@@ -170,6 +210,10 @@ struct Preparation {
 /// planned size can demonstrate — is refused whole before any sample runs:
 /// the result carries a record with every configuration error, no verdict,
 /// and the termination reason `CONFIGURATION_REFUSED`.
+///
+/// A judge that cannot be used as configured stops the run: the result
+/// carries a record of what had been counted, no verdict, and the
+/// termination reason `JUDGE_DEFECT`.
 ///
 /// # Panics
 ///
@@ -196,6 +240,11 @@ where
     let mut warnings: Vec<Warning> = Vec::new();
     let service_contract_id = contract.id().to_owned();
     let contract_criteria = contract.criteria();
+    let judges = JudgeIdentity::of(&contract_criteria);
+    let baseline = BaselineContext {
+        covariate_context: judges.extend(baseline.covariate_context),
+        ..baseline
+    };
 
     let prepared = prepare(
         contract,
@@ -251,13 +300,26 @@ where
         contract.warmup(),
     );
     let token_recorder = TokenRecorder::new();
-    let exec_result = run_contract_sampling(
+    let exec_result = match run_contract_sampling(
         contract,
         inputs,
         &config,
         &contract_criteria,
         &token_recorder,
-    );
+    ) {
+        Ok(result) => result,
+        Err((defect, so_far)) => {
+            return judge_defect_result(
+                service_contract_id,
+                criteria,
+                &prepared,
+                &contract_criteria,
+                &defect,
+                &so_far,
+                warnings,
+            );
+        }
+    };
     decide(
         service_contract_id,
         criteria,
@@ -281,18 +343,24 @@ fn prepare<C: ServiceContract>(
 where
     C::Output: 'static,
 {
-    let baseline_spec = resolve_baseline(baseline, service_contract_id, warnings);
+    let resolution = resolve_baseline(baseline, service_contract_id, warnings);
+    let baseline_spec = resolution.spec;
+    let functional = baseline_mode(
+        &criteria.approach,
+        &resolution.changed_judges,
+        criteria.enforcement.functional(),
+    );
     let criterion_tallies = empirical_criterion_tallies(
         &contract_criteria.targets(),
         baseline_spec.as_ref(),
-        criteria.enforcement.functional(),
+        functional,
     );
     let aggregate = baseline_spec.as_ref().map(aggregate_tally);
     let plan = approach::resolve_plan(
         &criteria.approach,
         aggregate.as_ref(),
         &criterion_tallies,
-        criteria.enforcement.functional(),
+        functional,
     );
     let latency_constraints = resolve_latency_constraints(
         contract.latency(),
@@ -360,6 +428,51 @@ fn refused_result(
         verdict_record: record,
         approach: criteria.approach.clone(),
     }
+}
+
+/// The result of a run stopped because a judge could not be used as
+/// configured: a record of what had been counted, with no verdict.
+fn judge_defect_result<O: 'static>(
+    service_contract_id: String,
+    criteria: &AssessmentCriteria,
+    prepared: &Preparation,
+    contract_criteria: &Criteria<O>,
+    defect: &JudgeDefect,
+    so_far: &ContractExecutionResult,
+    warnings: Vec<Warning>,
+) -> ProbabilisticTestResult {
+    let rows = build_criterion_rows(so_far, contract_criteria, criteria, prepared);
+    let mut builder = VerdictRecord::stopped_on_judge_defect(
+        TestIdentity::new(service_contract_id),
+        criteria.intent,
+        so_far.summary().clone(),
+        FunctionalAssessment::new(rows).with_mode(criteria.enforcement.functional()),
+        defect.judge(),
+    )
+    .confidence_level(prepared.plan.confidence.value())
+    .spec_provenance(build_provenance(
+        criteria.threshold_origin,
+        prepared.baseline_spec.as_ref(),
+        criteria.contract_ref.as_deref(),
+        None,
+    ))
+    .environment(judge_entries(contract_criteria));
+    for warning in warnings {
+        builder = builder.warning(warning);
+    }
+    let record = builder.build();
+    crate::reporting::ConsoleRenderer::new().print_verdict(&record);
+    eprintln!("\n{}\n", SampleAbort::Judge(defect.clone()).describe("run"));
+    ProbabilisticTestResult {
+        verdict_record: record,
+        approach: criteria.approach.clone(),
+    }
+}
+
+/// Each judge by its fingerprint, `judge:<name>`: the value its own
+/// contracts' records carry, so a reader sees both concern one instrument.
+fn judge_entries<O: 'static>(criteria: &Criteria<O>) -> Vec<(String, String)> {
+    JudgeIdentity::of(criteria).covariates().to_vec()
 }
 
 /// Records the warnings a valid configuration still earns before it runs:
@@ -486,8 +599,11 @@ fn decide<O: 'static>(
         .iter()
         .map(|row| (row.name().to_owned(), row.verdict()))
         .collect();
+    // A run a judge's budget ended is inconclusive because of its criteria,
+    // so its latency is reported and never what the verdict is put down to.
     let latency_verdicts = latency_dimension
         .as_ref()
+        .filter(|_| !stopped_by_judge(summary))
         .map(LatencyDimension::constraint_verdicts)
         .unwrap_or_default();
     let overall = compose_overall_verdict(
@@ -513,8 +629,9 @@ fn decide<O: 'static>(
     let analysis = rows
         .iter()
         .find_map(|row| row.statistical_analysis().cloned());
-    let (provenance, baseline_prov, disclosure_entries) =
+    let (provenance, baseline_prov, mut disclosure_entries) =
         build_record_provenance(criteria, prepared, &rows, expiration_info, summary);
+    disclosure_entries.extend(judge_entries(contract_criteria));
 
     let mut builder = VerdictRecord::builder(
         TestIdentity::new(service_contract_id),
@@ -783,7 +900,43 @@ fn build_criterion_rows<O: 'static>(
                 intent: criteria.intent,
                 samples_not_run,
             };
-            judge::criterion_row(&context, exec_result.criteria_counts())
+            let counts = exec_result.criteria_counts();
+            let row = if stopped_by_judge(summary) {
+                judge::undecided_row(&context, counts)
+            } else {
+                judge::criterion_row(&context, counts)
+            };
+            row.with_judges(judge_activity(
+                contract_criteria.judges_of(name),
+                counts.get(name),
+            ))
+        })
+        .collect()
+}
+
+/// Whether a judge ended the run early, its budget spent or its
+/// configuration unusable. Nothing is then decided.
+fn stopped_by_judge(summary: &ExecutionSummary) -> bool {
+    let termination = summary.termination();
+    termination.budget_owner().is_some()
+        || matches!(termination.reason(), TerminationReason::JudgeDefect)
+}
+
+/// What each of a criterion's judges did, in declaration order.
+fn judge_activity(
+    judges: &[Arc<dyn Judge>],
+    counts: Option<&CriterionCounts>,
+) -> Vec<JudgeActivity> {
+    judges
+        .iter()
+        .map(|judge| {
+            let tally = counts.and_then(|counts| {
+                counts
+                    .judges()
+                    .iter()
+                    .find(|tally| tally.judge() == judge.name())
+            });
+            JudgeActivity::of(judge.as_ref(), tally)
         })
         .collect()
 }
@@ -792,25 +945,22 @@ fn build_criterion_rows<O: 'static>(
 /// preferring its own per-criterion measurement and falling back to the
 /// whole-contract aggregate when the baseline predates per-criterion capture.
 fn criterion_baseline(name: &str, spec: &BaselineSpec) -> CriterionBaselineTally {
-    let (successes, trials) = spec
-        .statistics
+    spec.statistics
         .per_criterion
         .as_ref()
         .and_then(|per| per.get(name))
-        .map_or(
-            (spec.statistics.successes, spec.execution.samples_executed),
-            |criterion| {
-                (
-                    criterion.successes,
-                    criterion.successes + criterion.failures,
-                )
+        .map_or_else(
+            || CriterionBaselineTally {
+                criterion_name: name.to_owned(),
+                ..aggregate_tally(spec)
             },
-        );
-    CriterionBaselineTally {
-        criterion_name: name.to_owned(),
-        successes,
-        trials,
-    }
+            |criterion| CriterionBaselineTally {
+                criterion_name: name.to_owned(),
+                successes: criterion.successes,
+                trials: criterion.successes + criterion.failures + criterion.undecided,
+                undecided: criterion.undecided,
+            },
+        )
 }
 
 /// The baseline's whole-contract tally.
@@ -819,6 +969,7 @@ fn aggregate_tally(spec: &BaselineSpec) -> CriterionBaselineTally {
         criterion_name: "contract aggregate".to_owned(),
         successes: spec.statistics.successes,
         trials: spec.execution.samples_executed,
+        undecided: spec.statistics.undecided,
     }
 }
 
@@ -940,6 +1091,9 @@ fn apply_budget_exhaustion_policy(
     verdict: Verdict,
     warnings: &mut Vec<Warning>,
 ) -> Verdict {
+    if let Some(judge) = summary.termination().budget_owner() {
+        return judge_budget_exhausted(judge, summary, warnings);
+    }
     let budget_name = match summary.termination().reason() {
         TerminationReason::TimeBudgetExhausted => "time",
         TerminationReason::TokenBudgetExhausted => "token",
@@ -986,6 +1140,26 @@ fn apply_budget_exhaustion_policy(
             verdict
         }
     }
+}
+
+/// A judge's token budget ran out: the verdict is INCONCLUSIVE, whatever
+/// the samples run so far show, because a judge's exhaustion is never
+/// charged to the service.
+fn judge_budget_exhausted(
+    judge: &str,
+    summary: &ExecutionSummary,
+    warnings: &mut Vec<Warning>,
+) -> Verdict {
+    warnings.push(Warning::new(
+        "JUDGE_BUDGET_EXHAUSTED",
+        format!(
+            "judge '{judge}' exhausted its token budget; completed {}/{} samples; \
+             the verdict is inconclusive, since a judge's budget is never the service's",
+            summary.samples_executed(),
+            summary.samples_planned()
+        ),
+    ));
+    Verdict::Inconclusive
 }
 
 /// Given the baseline's expiration info, adjusts the verdict and emits
@@ -1094,37 +1268,33 @@ fn build_provenance(
 ///
 /// Panics if a service invocation yields a defect (a transport failure or a
 /// caught panic) — a defect aborts the run.
+///
+/// # Errors
+///
+/// Returns the [`JudgeDefect`] of a judge that cannot be used as configured,
+/// with what the run had counted.
 fn run_contract_sampling<C: ServiceContract>(
     contract: &C,
     inputs: &[C::Input],
     config: &ExecutionConfig,
     contract_criteria: &Criteria<C::Output>,
     token_recorder: &TokenRecorder,
-) -> ContractExecutionResult
+) -> Result<ContractExecutionResult, (JudgeDefect, Box<ContractExecutionResult>)>
 where
     C::Output: 'static,
 {
-    let recorder = token_recorder.clone();
+    require_judged_input(contract, contract_criteria, inputs);
     ExecutionEngine::run_contract(
         config,
         inputs,
         token_recorder,
         crate::controls::run::current(),
-        |input: &C::Input| {
-            let mut cost = Cost::new();
-            let start = std::time::Instant::now();
-            let output = contract.invoke(input, &mut cost)?;
-            let elapsed = start.elapsed();
-            recorder.record(cost.tokens_recorded());
-            let expected = contract.expected(input);
-            Ok(SampleEvaluation {
-                results: contract_criteria.evaluate(&output, expected.as_ref()),
-                elapsed,
-            })
-        },
+        &judge_budgets(contract_criteria),
+        |input: &C::Input| sample_contract(contract, contract_criteria, input),
     )
-    .unwrap_or_else(|defect| {
-        panic!("\n\nservice invocation aborted the run: {defect}\n");
+    .map_err(|stopped| match stopped.into_parts() {
+        (SampleAbort::Judge(defect), so_far) => (defect, so_far),
+        (abort @ SampleAbort::Service(_), _) => panic!("\n\n{}\n", abort.describe("run")),
     })
 }
 

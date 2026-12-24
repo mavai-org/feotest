@@ -35,6 +35,10 @@ jobs:
       - name: Test
         run: cargo nextest run --workspace --locked
 
+      - name: Judge tests against the released mock language-model server
+        run: >-
+          cargo test --locked --features language-model-judge --lib released_server::
+
       # nextest does not run doc-tests; run them separately.
       - name: Doc-tests
         run: cargo test --workspace --doc --locked

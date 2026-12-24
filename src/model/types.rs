@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde::{Serialize, Serializer};
 
 use crate::controls::PacingConfig;
+use crate::model::TokenRow;
 
 /// Serialises a `Duration` as its millisecond count.
 ///
@@ -96,14 +97,15 @@ pub enum BudgetExhaustedBehavior {
     EvaluatePartial,
 }
 
-/// How the execution engine treats a defect during a sample — an `Err(Defect)`
-/// from the service invocation or a caught panic.
+/// How the execution engine treats a defect during a sample — an
+/// `InvokeError::Defect` from the service invocation, a judge's defect, or a
+/// caught panic.
 ///
 /// The contract-driven engine wraps each sample in `catch_unwind`, so a panic
 /// is caught and treated as a defect rather than tearing down the run. A defect
 /// is not a contract violation: it aborts the run. Only the `Abort` variant
-/// exists today; a "count as a failed sample" variant is left for future
-/// extensibility.
+/// exists: a failed delivery that may pass is not a defect but an
+/// `InvokeError::Undelivered`, already counted as a failed sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExceptionHandling {
     /// Abort the entire test run immediately.
@@ -132,6 +134,9 @@ pub enum TerminationReason {
     /// The configuration was refused before any sample ran (Statistical
     /// Companion §5.7.1): no sample was executed and no verdict exists.
     ConfigurationRefused,
+    /// A judge could not be used as configured, and the run stopped: a
+    /// fault in the test's own machinery, so no verdict exists.
+    JudgeDefect,
 }
 
 impl TerminationReason {
@@ -160,6 +165,7 @@ impl fmt::Display for TerminationReason {
             Self::FailureInevitable => write!(f, "FAILURE_INEVITABLE"),
             Self::SuccessGuaranteed => write!(f, "SUCCESS_GUARANTEED"),
             Self::ConfigurationRefused => write!(f, "CONFIGURATION_REFUSED"),
+            Self::JudgeDefect => write!(f, "JUDGE_DEFECT"),
         }
     }
 }
@@ -177,6 +183,10 @@ pub struct TerminationInfo {
     reason: TerminationReason,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    budget_owner: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on_exhausted: Option<&'static str>,
 }
 
 impl TerminationInfo {
@@ -186,7 +196,44 @@ impl TerminationInfo {
         Self {
             reason,
             detail: None,
+            budget_owner: None,
+            on_exhausted: None,
         }
+    }
+
+    /// Names the judge whose budget ran out, which leaves the test
+    /// inconclusive. Absent, a budget's exhaustion was the service under
+    /// test's.
+    #[must_use]
+    pub fn with_budget_owner(mut self, owner: impl Into<String>) -> Self {
+        self.budget_owner = Some(owner.into());
+        self.on_exhausted = Some("INCONCLUSIVE");
+        self
+    }
+
+    /// States what the service's exhausted budget is answered with.
+    #[must_use]
+    pub const fn with_exhaustion_behavior(mut self, behavior: BudgetExhaustedBehavior) -> Self {
+        self.on_exhausted = Some(match behavior {
+            BudgetExhaustedBehavior::Fail => "FAIL",
+            BudgetExhaustedBehavior::EvaluatePartial => "EVALUATE_PARTIAL",
+        });
+        self
+    }
+
+    /// The exhaustion behaviour applied, as run records spell it:
+    /// `INCONCLUSIVE`, `FAIL` or `EVALUATE_PARTIAL`. `None` unless the
+    /// service's own or a judge's budget ended the run.
+    #[must_use]
+    pub const fn on_exhausted(&self) -> Option<&'static str> {
+        self.on_exhausted
+    }
+
+    /// The judge whose budget ran out; `None` when the run ended for any
+    /// other reason, or on the service's own budget.
+    #[must_use]
+    pub fn budget_owner(&self) -> Option<&str> {
+        self.budget_owner.as_deref()
     }
 
     /// Adds a detail message.
@@ -325,6 +372,8 @@ pub struct CostSummary {
     samples_executed: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     run_scoped: Option<RunScopedSnapshot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tokens: Vec<TokenRow>,
 }
 
 impl CostSummary {
@@ -336,7 +385,23 @@ impl CostSummary {
             total_tokens,
             samples_executed,
             run_scoped: None,
+            tokens: Vec::new(),
         }
+    }
+
+    /// Attaches the token ledger: a row per caller and model.
+    #[must_use]
+    pub fn with_tokens(mut self, tokens: Vec<TokenRow>) -> Self {
+        self.tokens = tokens;
+        self
+    }
+
+    /// The token ledger, a row per caller and model: the service's rows,
+    /// then each judge's. A judge's tokens are here and in no other figure
+    /// of this summary.
+    #[must_use]
+    pub fn tokens(&self) -> &[TokenRow] {
+        &self.tokens
     }
 
     /// Attaches a run-scoped budget snapshot captured at termination.

@@ -24,7 +24,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::experiment::{IterationObservation, IterationRecord, Objective, OptimizeResult};
 use crate::spec::baseline::{CostBlock, ExecutionBlock};
-use crate::spec::common::{build_cost_block, build_failure_distribution, now_iso8601, round4};
+use crate::spec::common::{
+    build_cost_block, build_execution_block, build_failure_distribution, now_iso8601, round4,
+};
 use crate::spec::explore::{
     ExplorationLatencyBlock, ExplorationStatisticsBlock, build_criteria_blocks, build_latency_block,
 };
@@ -68,11 +70,7 @@ impl IterationBlock {
             iteration: record.iteration(),
             factors: factors_mapping(record.factor()),
             score: record.score(),
-            execution: ExecutionBlock {
-                samples_planned: summary.samples_planned(),
-                samples_executed: summary.samples_executed(),
-                termination_reason: Some(summary.termination().reason().to_string()),
-            },
+            execution: build_execution_block(summary, summary.samples_planned()),
             statistics: ExplorationStatisticsBlock {
                 observed: round4(summary.observed_pass_rate()),
                 successes: summary.successes(),
@@ -315,6 +313,7 @@ mod tests {
                 samples_planned: 20,
                 samples_executed: 20,
                 termination_reason: Some("COMPLETED".to_owned()),
+                budget_owner: None,
             },
             statistics: ExplorationStatisticsBlock {
                 observed: score,

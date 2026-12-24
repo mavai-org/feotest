@@ -1,0 +1,693 @@
+{
+  "suite": "judged_criterion_verdict",
+  "methodologyVersion": "1.7.1",
+  "fixtureSchemaVersion": 2,
+  "decisionRules": [
+    {
+      "id": "compliance/exact-binomial",
+      "version": 1
+    },
+    {
+      "id": "regression/fisher",
+      "version": 1
+    }
+  ],
+  "description": "Judged-criterion cases (informational). Three kinds, told apart by inputs.kind. `verdict`: the both-ways rule, the criterion's own rule applied with the undecided trials counted as fails and as passes; agreement is the verdict, disagreement is INCONCLUSIVE with cause decided-by-judge-failures; a regression criterion is decided at the two extremes over the baseline's and the test's undecided trials. `trial-result`: a trial's result from its checks in declared order, a judge not asked once the trial has definitely failed. `matching`: a judge as one configuration covariate, its retry outside the fingerprint.",
+  "method": "compliance/exact-binomial (k_min) and regression/fisher (the cutoff) as published, each evaluated on two counts; the observational rule of §1.4.5 likewise. No rule is new and no rule's version changes.",
+  "tolerance": 0,
+  "cases": [
+    {
+      "name": "compliance_no_undecided_pass",
+      "description": "No undecided trial: the two counts coincide and the rule decides once.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "compliance",
+        "passed": 198,
+        "failed": 2,
+        "undecided": 0,
+        "threshold": 0.95,
+        "alpha": 0.05
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "PASS",
+        "required_pass_undecided_as_fails": 196,
+        "verdict_undecided_as_passes": "PASS",
+        "required_pass_undecided_as_passes": 196,
+        "verdict": "PASS",
+        "cause": {}
+      }
+    },
+    {
+      "name": "compliance_undecided_both_pass",
+      "description": "197 passed, 3 undecided: 197 >= 196 already, so the undecided trials cannot change the verdict.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "compliance",
+        "passed": 197,
+        "failed": 0,
+        "undecided": 3,
+        "threshold": 0.95,
+        "alpha": 0.05
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "PASS",
+        "required_pass_undecided_as_fails": 196,
+        "verdict_undecided_as_passes": "PASS",
+        "required_pass_undecided_as_passes": 196,
+        "verdict": "PASS",
+        "cause": {}
+      }
+    },
+    {
+      "name": "compliance_undecided_both_fail",
+      "description": "190 passed, 7 failed, 3 undecided: even counted as passes, 193 < 196.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "compliance",
+        "passed": 190,
+        "failed": 7,
+        "undecided": 3,
+        "threshold": 0.95,
+        "alpha": 0.05
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "FAIL",
+        "required_pass_undecided_as_fails": 196,
+        "verdict_undecided_as_passes": "FAIL",
+        "required_pass_undecided_as_passes": 196,
+        "verdict": "FAIL",
+        "cause": {}
+      }
+    },
+    {
+      "name": "compliance_undecided_disagree_inconclusive",
+      "description": "195 passed, 1 failed, 4 undecided: 195 < 196 as fails, 199 >= 196 as passes. INCONCLUSIVE, decided by judge failures.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "compliance",
+        "passed": 195,
+        "failed": 1,
+        "undecided": 4,
+        "threshold": 0.95,
+        "alpha": 0.05
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "FAIL",
+        "required_pass_undecided_as_fails": 196,
+        "verdict_undecided_as_passes": "PASS",
+        "required_pass_undecided_as_passes": 196,
+        "verdict": "INCONCLUSIVE",
+        "cause": "decided-by-judge-failures"
+      }
+    },
+    {
+      "name": "compliance_boundary_one_undecided",
+      "description": "195 passed, 4 failed, 1 undecided: the single undecided trial is the difference between 195 and the required 196.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "compliance",
+        "passed": 195,
+        "failed": 4,
+        "undecided": 1,
+        "threshold": 0.95,
+        "alpha": 0.05
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "FAIL",
+        "required_pass_undecided_as_fails": 196,
+        "verdict_undecided_as_passes": "PASS",
+        "required_pass_undecided_as_passes": 196,
+        "verdict": "INCONCLUSIVE",
+        "cause": "decided-by-judge-failures"
+      }
+    },
+    {
+      "name": "observational_no_undecided_pass",
+      "description": "Every trial judged a pass.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "observational",
+        "passed": 200,
+        "failed": 0,
+        "undecided": 0
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "PASS",
+        "required_pass_undecided_as_fails": 200,
+        "verdict_undecided_as_passes": "PASS",
+        "required_pass_undecided_as_passes": 200,
+        "verdict": "PASS",
+        "cause": {}
+      }
+    },
+    {
+      "name": "observational_failed_trial_fails_both_ways",
+      "description": "A trial the judge failed is a FAIL under either count, whatever the undecided trials.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "observational",
+        "passed": 196,
+        "failed": 1,
+        "undecided": 3
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "FAIL",
+        "required_pass_undecided_as_fails": 200,
+        "verdict_undecided_as_passes": "FAIL",
+        "required_pass_undecided_as_passes": 200,
+        "verdict": "FAIL",
+        "cause": {}
+      }
+    },
+    {
+      "name": "observational_undecided_only_inconclusive",
+      "description": "No failed trial and 3 undecided: FAIL as fails, PASS as passes. INCONCLUSIVE.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "observational",
+        "passed": 197,
+        "failed": 0,
+        "undecided": 3
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "FAIL",
+        "required_pass_undecided_as_fails": 200,
+        "verdict_undecided_as_passes": "PASS",
+        "required_pass_undecided_as_passes": 200,
+        "verdict": "INCONCLUSIVE",
+        "cause": "decided-by-judge-failures"
+      }
+    },
+    {
+      "name": "observational_zero_trials",
+      "description": "No trials: INCONCLUSIVE under both counts, with no cause from the judge.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "observational",
+        "passed": 0,
+        "failed": 0,
+        "undecided": 0
+      },
+      "expected": {
+        "n_c": 0,
+        "verdict_undecided_as_fails": "INCONCLUSIVE",
+        "required_pass_undecided_as_fails": null,
+        "verdict_undecided_as_passes": "INCONCLUSIVE",
+        "required_pass_undecided_as_passes": null,
+        "verdict": "INCONCLUSIVE",
+        "cause": {}
+      }
+    },
+    {
+      "name": "regression_no_undecided_either_side",
+      "description": "Neither side has undecided trials: one cutoff, one count.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "regression",
+        "passed": 188,
+        "failed": 12,
+        "undecided": 0,
+        "alpha": 0.05,
+        "baseline_passed": 475,
+        "baseline_failed": 25,
+        "baseline_undecided": 0
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "PASS",
+        "required_pass_undecided_as_fails": 183,
+        "verdict_undecided_as_passes": "PASS",
+        "required_pass_undecided_as_passes": 183,
+        "verdict": "PASS",
+        "cause": {}
+      }
+    },
+    {
+      "name": "regression_extremes_agree_pass",
+      "description": "Undecided trials on both sides; the test passes even against the baseline with its undecided counted as passes.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "regression",
+        "passed": 192,
+        "failed": 4,
+        "undecided": 4,
+        "alpha": 0.05,
+        "baseline_passed": 470,
+        "baseline_failed": 25,
+        "baseline_undecided": 5
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "PASS",
+        "required_pass_undecided_as_fails": 183,
+        "verdict_undecided_as_passes": "PASS",
+        "required_pass_undecided_as_passes": 181,
+        "verdict": "PASS",
+        "cause": {}
+      }
+    },
+    {
+      "name": "regression_extremes_agree_fail",
+      "description": "The test fails even with its own undecided counted as passes and the baseline's as fails.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "regression",
+        "passed": 160,
+        "failed": 36,
+        "undecided": 4,
+        "alpha": 0.05,
+        "baseline_passed": 470,
+        "baseline_failed": 25,
+        "baseline_undecided": 5
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "FAIL",
+        "required_pass_undecided_as_fails": 183,
+        "verdict_undecided_as_passes": "FAIL",
+        "required_pass_undecided_as_passes": 181,
+        "verdict": "FAIL",
+        "cause": {}
+      }
+    },
+    {
+      "name": "regression_extremes_disagree_inconclusive",
+      "description": "The undecided trials on the two sides are enough to move the test across the cutoff: INCONCLUSIVE.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "regression",
+        "passed": 178,
+        "failed": 10,
+        "undecided": 12,
+        "alpha": 0.05,
+        "baseline_passed": 460,
+        "baseline_failed": 25,
+        "baseline_undecided": 15
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "FAIL",
+        "required_pass_undecided_as_fails": 183,
+        "verdict_undecided_as_passes": "PASS",
+        "required_pass_undecided_as_passes": 176,
+        "verdict": "INCONCLUSIVE",
+        "cause": "decided-by-judge-failures"
+      }
+    },
+    {
+      "name": "regression_baseline_undecided_only",
+      "description": "Only the baseline has undecided trials: the cutoff differs between the extremes, the test's count does not.",
+      "inputs": {
+        "kind": "verdict",
+        "mode": "regression",
+        "passed": 184,
+        "failed": 16,
+        "undecided": 0,
+        "alpha": 0.05,
+        "baseline_passed": 440,
+        "baseline_failed": 20,
+        "baseline_undecided": 40
+      },
+      "expected": {
+        "n_c": 200,
+        "verdict_undecided_as_fails": "FAIL",
+        "required_pass_undecided_as_fails": 186,
+        "verdict_undecided_as_passes": "PASS",
+        "required_pass_undecided_as_passes": 166,
+        "verdict": "INCONCLUSIVE",
+        "cause": "decided-by-judge-failures"
+      }
+    },
+    {
+      "name": "trial_all_pass",
+      "description": "Every check passes.",
+      "inputs": {
+        "kind": "trial-result",
+        "optional_slack": 0,
+        "checks": [
+          {
+            "judge": false,
+            "optional": false,
+            "outcome": "pass"
+          },
+          {
+            "judge": true,
+            "optional": false,
+            "outcome": "pass"
+          }
+        ]
+      },
+      "expected": {
+        "result": "pass",
+        "standings": [
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "name": "trial_definite_fail_skips_later_judge",
+      "description": "A required deterministic check fails first: the judge after it is not asked and counts skipped.",
+      "inputs": {
+        "kind": "trial-result",
+        "optional_slack": 0,
+        "checks": [
+          {
+            "judge": false,
+            "optional": false,
+            "outcome": "fail"
+          },
+          {
+            "judge": true,
+            "optional": false,
+            "outcome": "pass"
+          }
+        ]
+      },
+      "expected": {
+        "result": "fail",
+        "standings": [
+          "fail",
+          "skipped"
+        ]
+      }
+    },
+    {
+      "name": "trial_judge_before_cheap_check_is_asked",
+      "description": "The judge is listed first, so it is asked on every trial; the later failure still makes the trial a fail. Order changed what was spent, not the result.",
+      "inputs": {
+        "kind": "trial-result",
+        "optional_slack": 0,
+        "checks": [
+          {
+            "judge": true,
+            "optional": false,
+            "outcome": "pass"
+          },
+          {
+            "judge": false,
+            "optional": false,
+            "outcome": "fail"
+          }
+        ]
+      },
+      "expected": {
+        "result": "fail",
+        "standings": [
+          "pass",
+          "fail"
+        ]
+      }
+    },
+    {
+      "name": "trial_undecided_then_definite_fail",
+      "description": "An undecided judge does not stop evaluation; the later definite failure beats undecided.",
+      "inputs": {
+        "kind": "trial-result",
+        "optional_slack": 0,
+        "checks": [
+          {
+            "judge": true,
+            "optional": false,
+            "outcome": "undecided"
+          },
+          {
+            "judge": false,
+            "optional": false,
+            "outcome": "fail"
+          }
+        ]
+      },
+      "expected": {
+        "result": "fail",
+        "standings": [
+          "undecided",
+          "fail"
+        ]
+      }
+    },
+    {
+      "name": "trial_undecided_only",
+      "description": "No definite failure and one undecided judge: the trial is undecided.",
+      "inputs": {
+        "kind": "trial-result",
+        "optional_slack": 0,
+        "checks": [
+          {
+            "judge": false,
+            "optional": false,
+            "outcome": "pass"
+          },
+          {
+            "judge": true,
+            "optional": false,
+            "outcome": "undecided"
+          },
+          {
+            "judge": false,
+            "optional": false,
+            "outcome": "pass"
+          }
+        ]
+      },
+      "expected": {
+        "result": "undecided",
+        "standings": [
+          "pass",
+          "undecided",
+          "pass"
+        ]
+      }
+    },
+    {
+      "name": "trial_second_judge_skipped_after_first_fails",
+      "description": "The first judge fails the trial; the second judge is not asked.",
+      "inputs": {
+        "kind": "trial-result",
+        "optional_slack": 0,
+        "checks": [
+          {
+            "judge": true,
+            "optional": false,
+            "outcome": "fail"
+          },
+          {
+            "judge": true,
+            "optional": false,
+            "outcome": "pass"
+          }
+        ]
+      },
+      "expected": {
+        "result": "fail",
+        "standings": [
+          "fail",
+          "skipped"
+        ]
+      }
+    },
+    {
+      "name": "trial_optional_failure_within_slack",
+      "description": "One optional check fails within a slack of 1: not a definite failure, so the judge is asked and the trial passes.",
+      "inputs": {
+        "kind": "trial-result",
+        "optional_slack": 1,
+        "checks": [
+          {
+            "judge": false,
+            "optional": true,
+            "outcome": "fail"
+          },
+          {
+            "judge": true,
+            "optional": false,
+            "outcome": "pass"
+          }
+        ]
+      },
+      "expected": {
+        "result": "pass",
+        "standings": [
+          "fail",
+          "pass"
+        ]
+      }
+    },
+    {
+      "name": "trial_optional_failures_beyond_slack",
+      "description": "Two optional checks fail against a slack of 1: a definite failure, so the judge after them is skipped.",
+      "inputs": {
+        "kind": "trial-result",
+        "optional_slack": 1,
+        "checks": [
+          {
+            "judge": false,
+            "optional": true,
+            "outcome": "fail"
+          },
+          {
+            "judge": false,
+            "optional": true,
+            "outcome": "fail"
+          },
+          {
+            "judge": true,
+            "optional": false,
+            "outcome": "pass"
+          }
+        ]
+      },
+      "expected": {
+        "result": "fail",
+        "standings": [
+          "fail",
+          "fail",
+          "skipped"
+        ]
+      }
+    },
+    {
+      "name": "trial_every_deterministic_check_is_evaluated",
+      "description": "A deterministic check after a definite failure is still evaluated, so its standing is counted; only a judge is spared.",
+      "inputs": {
+        "kind": "trial-result",
+        "optional_slack": 0,
+        "checks": [
+          {
+            "judge": false,
+            "optional": false,
+            "outcome": "fail"
+          },
+          {
+            "judge": false,
+            "optional": false,
+            "outcome": "pass"
+          },
+          {
+            "judge": true,
+            "optional": false,
+            "outcome": "pass"
+          },
+          {
+            "judge": false,
+            "optional": false,
+            "outcome": "fail"
+          }
+        ]
+      },
+      "expected": {
+        "result": "fail",
+        "standings": [
+          "fail",
+          "pass",
+          "skipped",
+          "fail"
+        ]
+      }
+    },
+    {
+      "name": "matching_same_judge",
+      "description": "The same judge fingerprint on both sides: a match.",
+      "inputs": {
+        "kind": "matching",
+        "baseline_covariates": {
+          "model": "small-model",
+          "temperature": "0.7",
+          "judge:safe-advice": "9c1e4a70b2d5"
+        },
+        "run_covariates": {
+          "model": "small-model",
+          "temperature": "0.7",
+          "judge:safe-advice": "9c1e4a70b2d5"
+        },
+        "baseline_judge_provenance": {
+          "retry": {
+            "attempts": 3
+          }
+        },
+        "run_judge_provenance": {
+          "retry": {
+            "attempts": 3
+          }
+        }
+      },
+      "expected": {
+        "match": true,
+        "changed": []
+      }
+    },
+    {
+      "name": "matching_changed_judge_is_non_match",
+      "description": "The run's identity differs from the baseline's only in judge:safe-advice: a non-match, and the changed covariate names the judge.",
+      "inputs": {
+        "kind": "matching",
+        "baseline_covariates": {
+          "model": "small-model",
+          "temperature": "0.7",
+          "judge:safe-advice": "9c1e4a70b2d5"
+        },
+        "run_covariates": {
+          "model": "small-model",
+          "temperature": "0.7",
+          "judge:safe-advice": "e07b55a1c3f9"
+        },
+        "baseline_judge_provenance": {
+          "retry": {
+            "attempts": 3
+          }
+        },
+        "run_judge_provenance": {
+          "retry": {
+            "attempts": 3
+          }
+        }
+      },
+      "expected": {
+        "match": false,
+        "changed": [
+          "judge:safe-advice"
+        ]
+      }
+    },
+    {
+      "name": "matching_changed_judge_retry_is_still_match",
+      "description": "Only the judge's retry differs. Retry is outside the judge's fingerprint and lives in provenance, so the covariates are equal: a match.",
+      "inputs": {
+        "kind": "matching",
+        "baseline_covariates": {
+          "model": "small-model",
+          "temperature": "0.7",
+          "judge:safe-advice": "9c1e4a70b2d5"
+        },
+        "run_covariates": {
+          "model": "small-model",
+          "temperature": "0.7",
+          "judge:safe-advice": "9c1e4a70b2d5"
+        },
+        "baseline_judge_provenance": {
+          "retry": {
+            "attempts": 1
+          }
+        },
+        "run_judge_provenance": {
+          "retry": {
+            "attempts": 5,
+            "delay-ms": 500
+          }
+        }
+      },
+      "expected": {
+        "match": true,
+        "changed": []
+      }
+    }
+  ]
+}

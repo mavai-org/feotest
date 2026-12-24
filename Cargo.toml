@@ -16,7 +16,7 @@ allow_attributes_without_reason = "warn"
 
 [package]
 name = "feotest"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Probabilistic testing framework for stochastic services"
@@ -34,6 +34,9 @@ default = []
 # in `ureq` and nothing else; the default build remains free of any HTTP
 # client.
 webhook = ["dep:ureq"]
+# Enables `LanguageModelJudge`: a judge backed by a language model, reached
+# over HTTP. Pulls in `ureq`; the default build stays free of an HTTP client.
+language-model-judge = ["dep:ureq"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -52,6 +55,7 @@ statrs = "0.18"
 ureq = { version = "2", features = ["json"], optional = true }
 
 [dev-dependencies]
+mavai-mock-lm = "=0.1.0"
 approx = "0.5"
 insta = { version = "1", features = ["json"] }
 jsonschema = "0.47.0"
