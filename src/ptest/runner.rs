@@ -924,11 +924,14 @@ fn build_criterion_rows<O: 'static>(
                 samples_not_run,
             };
             let counts = exec_result.criteria_counts();
-            let row = if stopped_by_judge(summary) {
+            let mut row = if stopped_by_judge(summary) {
                 judge::undecided_row(&context, counts)
             } else {
                 judge::criterion_row(&context, counts)
             };
+            row.standings = counts
+                .get(name)
+                .and_then(|count| count.evidence.check_standings());
             row.with_judges(judge_activity(
                 contract_criteria.judges_of(name),
                 counts.get(name),

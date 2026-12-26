@@ -40,7 +40,7 @@ mod builder;
 mod checks;
 mod counts;
 mod criterion;
-mod evidence;
+pub(crate) mod evidence;
 mod judged;
 mod policy;
 mod result;

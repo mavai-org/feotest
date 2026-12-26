@@ -327,8 +327,11 @@ impl Check {
     fn rust(&self, chain: &syn::Expr, scoped: bool) -> syn::Expr {
         let label = self.op.label();
         let origin = &self.origin;
-        let mut policy: syn::Expr =
-            syn::parse_quote!(::feotest::criteria::CheckPolicy::from_origin(#origin));
+        let mut policy: syn::Expr = if self.input.is_some() {
+            syn::parse_quote!(::feotest::criteria::CheckPolicy::from_input_origin(#origin))
+        } else {
+            syn::parse_quote!(::feotest::criteria::CheckPolicy::from_origin(#origin))
+        };
         if self.optional {
             policy = syn::parse_quote!(#policy.optional());
         }

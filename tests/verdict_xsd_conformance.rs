@@ -2,7 +2,7 @@
 //!
 //! The verdict XML this crate emits is validated against the vendored copy
 //! of the published family schema
-//! (`tests/conformance/interchange/verdict-1.12.xsd`, pinned per family
+//! (`tests/conformance/interchange/verdict-1.13.xsd`, pinned per family
 //! schema release) — not merely against this crate's own snapshots, which
 //! could drift together with the emitter. The records validated come from
 //! the production run path wherever the shape can be produced by a run: a
@@ -54,7 +54,7 @@ mod common;
 /// The vendored published schema.
 const XSD: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/conformance/interchange/verdict-1.12.xsd"
+    "/tests/conformance/interchange/verdict-1.13.xsd"
 );
 
 /// Validates a record against the published schema, returning the record's
@@ -277,7 +277,7 @@ fn a_decided_record_naming_its_rules_validates() {
     );
     assert!(!record.is_refused());
     let xml = assert_validates(&record);
-    assert!(xml.contains("version=\"1.12\""));
+    assert!(xml.contains("version=\"1.13\""));
     assert!(xml.contains("methodology-version=\"1.7.1\""));
     assert!(xml.contains("mode=\"enforced\"/>"));
     assert!(xml.contains("decision-rule=\"compliance/exact-binomial\""));
@@ -624,7 +624,7 @@ fn a_zero_failures_record_that_observes_no_failure_validates() {
     assert!(record.functional_assessment().is_observational());
 
     let xml = assert_validates(&record);
-    assert!(xml.contains("version=\"1.12\""));
+    assert!(xml.contains("version=\"1.13\""));
     assert_observational_row(&xml, "no-harmful-advice");
     assert_eq!(
         criterion_attribute(&xml, "no-harmful-advice", "total").as_deref(),
@@ -837,7 +837,7 @@ fn a_judged_record_states_what_its_judge_did_and_validates() {
     let inputs = ["unsafe", "flaky", "too long", "fine"];
     let xml = assert_validates(&judged_record(contract, &inputs, 16));
 
-    assert!(xml.contains(" version=\"1.12\""));
+    assert!(xml.contains(" version=\"1.13\""));
     assert_eq!(
         criterion_attribute(&xml, "safe", "undecided").as_deref(),
         Some("8")
@@ -957,4 +957,61 @@ fn a_run_stopped_on_a_judge_defect_states_no_value_and_validates() {
     assert!(!xml.contains("<functional"));
     assert!(!xml.contains("<statistics"));
     assert_eq!(criterion_attribute(&xml, "safe", "required-pass"), None);
+}
+
+#[test]
+fn fractional_slack_and_distinct_same_named_checks_survive_verdict_emission() {
+    use feotest::criteria::{CheckPolicy, OptionalSlack};
+    struct Contract;
+    impl ServiceContract for Contract {
+        type Input = String;
+        type Output = String;
+        fn id(&self) -> &'static str {
+            "fractional-slack"
+        }
+        fn invoke(
+            &self,
+            input: &String,
+            _: &mut feotest::controls::Cost,
+        ) -> Result<String, feotest::model::InvokeError> {
+            Ok(input.clone())
+        }
+        fn criteria(&self) -> Criteria<String> {
+            Criteria::of([Criterion::meeting()
+                .pass_rate(0.5)
+                .name("coverage")
+                .optional_slack(OptionalSlack::AuthoredPercentage(
+                    "012.50%".parse().unwrap(),
+                ))
+                .satisfies_scoped("same", CheckPolicy::from_origin("rule"), |_| Ok(()))
+                .satisfies_scoped(
+                    "same",
+                    CheckPolicy::from_input_origin("case")
+                        .optional()
+                        .when(|s: &String| s == "a"),
+                    |_| Ok(()),
+                )
+                .build()])
+        }
+    }
+    let result = ProbabilisticTest::for_contract(Contract)
+        .inputs(&["a".to_owned()])
+        .samples(16)
+        .disable_early_termination()
+        .run();
+    let xml = assert_validates(result.verdict_record());
+    assert!(xml.contains("optional-slack=\"012.50%\""));
+    let rows: Vec<_> = xml
+        .lines()
+        .filter(|line| line.contains("<row input-index="))
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|r| r.contains("check=\"same\"") && r.contains("passed=\"16\""))
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("provenance=\"input\"") && r.contains("optional=\"true\""))
+    );
 }

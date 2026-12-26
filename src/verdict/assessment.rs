@@ -66,6 +66,8 @@ impl CriterionMode {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CriterionRow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) standings: Option<crate::criteria::evidence::Standings>,
     name: String,
     #[serde(skip_serializing_if = "CriterionMode::is_inferential")]
     mode: CriterionMode,
@@ -139,6 +141,7 @@ impl CriterionRow {
             fail,
             pass_rate,
             failure_distribution,
+            standings: None,
             undecided: 0,
             cause: None,
             judges: Vec::new(),

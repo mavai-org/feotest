@@ -988,7 +988,7 @@ A verdict record contains:
 | `spec_provenance` | Baseline filename, threshold origin, contract reference |
 | `warnings` | Smoke caveats, latency planning warnings, etc. |
 
-Records are written as verdict XML **1.12**, the family's interchange schema
+Records are written as verdict XML **1.13**, the family's interchange schema
 for methodology 1.7.1, which states each dimension's mode (`enforced` or
 `advisory`) and names the smoke rules, with each smoke criterion's required
 pass and p-value. A zero-failures criterion's row states

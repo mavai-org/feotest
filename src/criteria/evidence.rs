@@ -25,14 +25,37 @@ pub struct Evidence {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Counts {
-    passed: u32,
-    failed: u32,
-    skipped: u32,
+pub(crate) struct Counts {
+    pub passed: u32,
+    pub failed: u32,
+    pub skipped: u32,
     #[serde(default, skip_serializing_if = "crate::spec::baseline::is_zero")]
-    cannot_judge: u32,
+    pub cannot_judge: u32,
     #[serde(default, skip_serializing_if = "crate::spec::baseline::is_zero")]
-    judge_undelivered: u32,
+    pub judge_undelivered: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Standings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub optional_slack: Option<String>,
+    pub rows: Vec<Standing>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Standing {
+    #[serde(skip)]
+    pub input_origin: bool,
+    pub input_index: u32,
+    pub check: String,
+    pub optional: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    pub observed_fraction: f64,
+    #[serde(flatten)]
+    pub counts: Counts,
 }
 
 impl Counts {
@@ -151,34 +174,37 @@ impl Evidence {
     }
 
     pub(crate) fn standings(&self) -> Option<serde_yaml::Value> {
-        use serde_json::json;
+        self.check_standings()
+            .map(|rows| serde_yaml::to_value(serde_json::json!(rows)).expect("standings encode"))
+    }
+
+    pub(crate) fn check_standings(&self) -> Option<Standings> {
         if self.checks.is_empty() {
             return None;
         }
-        let rows: Vec<_> = self
+        let rows = self
             .checks
             .iter()
-            .map(|((index, name), counts)| {
-                let mut row = json!(counts);
+            .map(|((index, identity), counts)| {
                 let total = counts.passed
                     + counts.failed
                     + counts.skipped
                     + counts.cannot_judge
                     + counts.judge_undelivered;
-                row["inputIndex"] = json!(index);
-                row["check"] = json!(crate::spec::keys::bounded_identity(&name.name));
-                row["optional"] = json!(name.optional);
-                if let Some(origin) = &name.origin {
-                    row["origin"] = json!(origin);
+                Standing {
+                    input_index: *index,
+                    input_origin: identity.input_origin,
+                    check: crate::spec::keys::bounded_identity(&identity.name),
+                    optional: identity.optional,
+                    origin: identity.origin.clone(),
+                    observed_fraction: f64::from(counts.passed) / f64::from(total),
+                    counts: counts.clone(),
                 }
-                row["observedFraction"] = json!(f64::from(counts.passed) / f64::from(total));
-                row
             })
             .collect();
-        let mut standings = json!({"rows":rows});
-        if let Some(slack) = &self.slack {
-            standings["optionalSlack"] = json!(slack.to_string());
-        }
-        Some(serde_yaml::to_value(standings).expect("standings encode"))
+        Some(Standings {
+            rows,
+            optional_slack: self.slack.as_ref().map(ToString::to_string),
+        })
     }
 }

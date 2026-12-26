@@ -1,7 +1,7 @@
 //! Verdict XML serialisation (the verdict XML interchange format).
 //!
 //! Serialises a [`VerdictRecord`] to XML conforming to the
-//! `http://mavai.org/verdict/1.0` schema, version 1.12 (Statistical
+//! `http://mavai.org/verdict/1.0` schema, version 1.13 (Statistical
 //! Companion 1.7.1): the record states the methodology version whose
 //! decision rules produced it, each decision names its versioned rule — a
 //! normative criterion under smoke intent the smoke rule, with the count it
@@ -35,7 +35,7 @@ use crate::verdict::{JudgeActivity, RuleEvidence, StatisticalAnalysis, Verdict, 
 const NAMESPACE: &str = "http://mavai.org/verdict/1.0";
 
 /// The schema version this emitter writes.
-const SCHEMA_VERSION: &str = "1.12";
+const SCHEMA_VERSION: &str = "1.13";
 
 /// Serialises verdict records to the verdict XML interchange format.
 // mavai-ref: JVI-DQWKY4Z — do not remove (resolves in mavai-orchestrator)
@@ -82,6 +82,7 @@ impl VerdictXmlWriter {
         write_pacing(&mut xml, record);
         write_environment(&mut xml, record);
         write_per_criterion(&mut xml, record);
+        write_standings(&mut xml, record);
         write_verdict(&mut xml, record);
 
         writeln!(xml, "</verdict-record>").unwrap();
@@ -574,6 +575,42 @@ const fn verdict_str(verdict: Verdict) -> &'static str {
 /// dimension's mode. Present whenever the run
 /// evaluated criteria (the normal case for a contract-driven run), which is
 /// absent for a refused configuration, which judged nothing.
+fn write_standings(w: &mut String, record: &VerdictRecord) {
+    let mut criteria = record
+        .functional_assessment()
+        .criteria()
+        .iter()
+        .filter_map(|criterion| Some((criterion.name(), criterion.standings.as_ref()?)))
+        .peekable();
+    if criteria.peek().is_none() {
+        return;
+    }
+    w.push_str("  <postcondition-standings>\n");
+    for (name, standings) in criteria {
+        write!(w, "    <criterion name=\"{}\"", escape_attr(name)).unwrap();
+        if let Some(slack) = &standings.optional_slack {
+            write!(w, " optional-slack=\"{}\"", escape_attr(slack)).unwrap();
+        }
+        w.push_str(">\n");
+        for row in &standings.rows {
+            let counts = &row.counts;
+            write!(w, "      <row input-index=\"{}\" check=\"{}\" optional=\"{}\" passed=\"{}\" failed=\"{}\" skipped=\"{}\" observed-fraction=\"{}\"", row.input_index, escape_attr(&row.check), row.optional, counts.passed, counts.failed, counts.skipped, row.observed_fraction).unwrap();
+            if row.input_origin {
+                w.push_str(" provenance=\"input\"");
+            }
+            if counts.cannot_judge > 0 {
+                write!(w, " cannot-judge=\"{}\"", counts.cannot_judge).unwrap();
+            }
+            if counts.judge_undelivered > 0 {
+                write!(w, " judge-undelivered=\"{}\"", counts.judge_undelivered).unwrap();
+            }
+            w.push_str("/>\n");
+        }
+        w.push_str("    </criterion>\n");
+    }
+    w.push_str("  </postcondition-standings>\n");
+}
+
 fn write_per_criterion(w: &mut String, record: &VerdictRecord) {
     let assessment = record.functional_assessment();
     if assessment.criteria().is_empty() {
@@ -1132,7 +1169,7 @@ mod tests {
     #[test]
     fn a_record_states_its_schema_version_and_its_methodology() {
         let xml = VerdictXmlWriter::write_record(&pass_record(), Some("2026-04-01T12:00:00Z"));
-        assert!(xml.contains("version=\"1.12\""));
+        assert!(xml.contains("version=\"1.13\""));
         assert!(xml.contains("methodology-version=\"1.7.1\""));
         assert!(xml.contains(
             "<criterion id=\"result\" verdict=\"PASS\" pass=\"97\" fail=\"3\" \

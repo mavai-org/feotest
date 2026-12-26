@@ -93,6 +93,7 @@ pub(super) struct Identity {
     pub name: String,
     pub origin: Option<String>,
     pub optional: bool,
+    pub input_origin: bool,
 }
 
 impl From<String> for Identity {
@@ -111,6 +112,7 @@ type Applies = Arc<dyn Fn(&dyn Any) -> bool + Send + Sync>;
 pub struct CheckPolicy {
     pub(super) origin: Option<String>,
     pub(super) optional: bool,
+    input_origin: bool,
     predicate: Option<Applies>,
 }
 
@@ -123,6 +125,15 @@ impl CheckPolicy {
             ..Self::default()
         }
     }
+    /// Identify a check declared among one input's expectations.
+    #[must_use]
+    pub fn from_input_origin(origin: impl Into<String>) -> Self {
+        Self {
+            input_origin: true,
+            ..Self::from_origin(origin)
+        }
+    }
+
     #[must_use]
     pub const fn optional(mut self) -> Self {
         self.optional = true;
@@ -159,6 +170,7 @@ impl CheckPolicy {
             name,
             origin: self.origin.clone(),
             optional: self.optional,
+            input_origin: self.input_origin,
         }
     }
 }
