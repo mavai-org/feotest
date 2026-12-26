@@ -58,7 +58,7 @@ impl Evidence {
         }
     }
     pub fn record(&mut self, result: &CriterionSampleResult, index: u32) {
-        self.slack = result.slack;
+        self.slack.clone_from(&result.slack);
         for (name, state) in &result.check_states {
             self.checks
                 .entry((index, name.clone()))
@@ -144,36 +144,41 @@ impl Evidence {
                 serde_yaml::to_value(&self.undecided).expect("counts encode"),
             );
         }
-        if !self.checks.is_empty() {
-            let rows: Vec<_> = self
-                .checks
-                .iter()
-                .map(|((index, name), counts)| {
-                    let mut row = json!(counts);
-                    let total = counts.passed
-                        + counts.failed
-                        + counts.skipped
-                        + counts.cannot_judge
-                        + counts.judge_undelivered;
-                    row["inputIndex"] = json!(index);
-                    row["check"] = json!(crate::spec::keys::bounded_identity(&name.name));
-                    row["optional"] = json!(name.optional);
-                    if let Some(origin) = &name.origin {
-                        row["origin"] = json!(origin);
-                    }
-                    row["observedFraction"] = json!(f64::from(counts.passed) / f64::from(total));
-                    row
-                })
-                .collect();
-            let mut standings = json!({"rows":rows});
-            if let Some(slack) = self.slack {
-                standings["optionalSlack"] = json!(slack.to_string());
-            }
-            fields.insert(
-                "standings".into(),
-                serde_yaml::to_value(standings).expect("standings encode"),
-            );
+        if let Some(standings) = self.standings() {
+            fields.insert("standings".into(), standings);
         }
         fields
+    }
+
+    pub(crate) fn standings(&self) -> Option<serde_yaml::Value> {
+        use serde_json::json;
+        if self.checks.is_empty() {
+            return None;
+        }
+        let rows: Vec<_> = self
+            .checks
+            .iter()
+            .map(|((index, name), counts)| {
+                let mut row = json!(counts);
+                let total = counts.passed
+                    + counts.failed
+                    + counts.skipped
+                    + counts.cannot_judge
+                    + counts.judge_undelivered;
+                row["inputIndex"] = json!(index);
+                row["check"] = json!(crate::spec::keys::bounded_identity(&name.name));
+                row["optional"] = json!(name.optional);
+                if let Some(origin) = &name.origin {
+                    row["origin"] = json!(origin);
+                }
+                row["observedFraction"] = json!(f64::from(counts.passed) / f64::from(total));
+                row
+            })
+            .collect();
+        let mut standings = json!({"rows":rows});
+        if let Some(slack) = &self.slack {
+            standings["optionalSlack"] = json!(slack.to_string());
+        }
+        Some(serde_yaml::to_value(standings).expect("standings encode"))
     }
 }

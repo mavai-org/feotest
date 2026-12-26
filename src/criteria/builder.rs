@@ -230,7 +230,7 @@ impl<O: 'static, S> CriterionBuild<O, S> {
 
     /// Set the allowance for optional deterministic checks on each input.
     #[must_use]
-    pub const fn optional_slack(mut self, slack: OptionalSlack) -> Self {
+    pub fn optional_slack(mut self, slack: OptionalSlack) -> Self {
         self.slack = Some(slack);
         self
     }
@@ -373,9 +373,10 @@ impl<O: 'static, S> CriterionBuild<O, S> {
         let described = Described::of(&self.postconditions);
         let checks = self.postconditions;
         let report_name = name.clone();
+        let declared_slack = self.slack.clone();
         let evaluate: Evaluate<O> = Box::new(move |output, _expected, reach| {
             let checks = Applicable::new(&checks, reach.input);
-            let mut tally = Tally::new(self.slack, checks.optional_count());
+            let mut tally = Tally::new(declared_slack.clone(), checks.optional_count());
             run_checks(&report_name, &checks, output, reach, &mut tally)?;
             Ok(tally.into_result(&report_name))
         });
@@ -499,11 +500,12 @@ impl<O: 'static, T: 'static> TransformingBuild<O, T> {
         let transform = self.transform;
         let report_name = name.clone();
 
+        let declared_slack = self.slack.clone();
         let evaluate: Evaluate<O> = Box::new(move |output, _expected, reach| {
             let pre_checks = Applicable::new(&pre_checks, reach.input);
             let post_checks = Applicable::new(&post_checks, reach.input);
             let mut tally = Tally::new(
-                self.slack,
+                declared_slack.clone(),
                 pre_checks.optional_count() + post_checks.optional_count(),
             );
             run_checks(&report_name, &pre_checks, output, reach, &mut tally)?;

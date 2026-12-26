@@ -5,7 +5,7 @@ transforms: {words: tokenize}
 criteria:
   - name: check-response
     threshold: 0.9
-    optional-slack: "50%"
+    optional-slack: "050.50%"
     postconditions:
       - parses: words
       - in: words

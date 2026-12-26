@@ -21,7 +21,7 @@ pub(super) enum Target {
 }
 pub(super) enum Slack {
     Count(u64),
-    Percent(u8),
+    Percent(String),
 }
 pub(super) struct Check {
     pub op: Op,
@@ -215,11 +215,8 @@ impl Row {
             } else {
                 Some(Slack::Percent(
                     v.as_str()
-                        .and_then(|p| p.strip_suffix('%'))
-                        .and_then(|p| p.parse().ok())
-                        .ok_or_else(|| {
-                            diagnostic("optional-slack: unsupported percentage spelling")
-                        })?,
+                        .ok_or_else(|| diagnostic("optional-slack: expected a percentage"))?
+                        .to_owned(),
                 ))
             }
         } else {
@@ -315,7 +312,7 @@ impl Row {
                     syn::parse_quote!(::feotest::criteria::OptionalSlack::Count(#literal))
                 }
                 Slack::Percent(p) => {
-                    syn::parse_quote!(::feotest::criteria::OptionalSlack::Percent(#p))
+                    syn::parse_quote!(::feotest::criteria::OptionalSlack::AuthoredPercentage(#p.parse().expect("schema-validated percentage")))
                 }
             };
             chain = syn::parse_quote!(#chain.optional_slack(#value));

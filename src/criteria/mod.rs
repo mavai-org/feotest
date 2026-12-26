@@ -45,7 +45,7 @@ mod judged;
 mod policy;
 mod result;
 mod view;
-pub use policy::{CheckPolicy, OptionalSlack};
+pub use policy::{CheckPolicy, OptionalSlack, Percentage};
 pub use view::SharedView;
 
 pub use builder::{
@@ -176,7 +176,7 @@ impl<O: 'static> Criteria<O> {
                     skipped,
                 );
                 result.delivery_cause = Some(undelivered.cause_label());
-                result.slack = criterion.slack;
+                result.slack.clone_from(&criterion.slack);
                 for (identity, policy) in &criterion.deterministic {
                     if policy.applies(Some(input)) {
                         result

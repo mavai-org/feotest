@@ -147,6 +147,10 @@ pub struct ExplorationStatisticsBlock {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExplorationCriterionBlock {
+    /// Per-input check counts and the criterion's verbatim optional allowance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standings: Option<serde_yaml::Value>,
+
     /// Observed pass rate for this criterion (pass / (pass + fail)).
     pub observed_pass_rate: f64,
 
@@ -350,6 +354,7 @@ pub(crate) fn build_criteria_blocks(
                         fail: counts.fail(),
                         undecided: counts.undecided(),
                         failure_distribution: criterion_failure_entries(counts),
+                        standings: counts.evidence.standings(),
                     },
                 )
             })

@@ -134,8 +134,8 @@ pub struct Tally {
 impl Tally {
     pub(super) fn new(slack: Option<OptionalSlack>, count: usize) -> Self {
         Self {
+            allowance: slack.as_ref().map_or(0, |v| v.allowance(count)),
             slack,
-            allowance: slack.map_or(0, |v| v.allowance(count)),
             ..Self::default()
         }
     }
@@ -683,12 +683,16 @@ mod scoped_tests {
 
     #[test]
     fn budget_and_standings_use_only_the_checks_applicable_to_each_input() {
-        for slack in [OptionalSlack::Count(1), OptionalSlack::Percent(50)] {
+        for slack in [
+            OptionalSlack::Count(1),
+            OptionalSlack::Percent(50),
+            OptionalSlack::AuthoredPercentage("050.50%".parse().unwrap()),
+        ] {
             let (judge, calls) = counted("review", Judgement::Pass { explanation: None });
             let criterion = Criterion::meeting()
                 .pass_rate(0.8)
                 .name("quality")
-                .optional_slack(slack)
+                .optional_slack(slack.clone())
                 .satisfies_scoped(
                     "same",
                     CheckPolicy::from_origin("criteria/0/postconditions/0").optional(),

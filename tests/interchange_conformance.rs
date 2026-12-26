@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use feotest::controls::{Cost, TokenLedger, Usage};
-use feotest::criteria::{Criteria, Criterion};
+use feotest::criteria::{Criteria, Criterion, OptionalSlack};
 use feotest::experiment::{
     ExploreExperiment, FactorMutator, IterationRecord, ObservedPassRate, OptimizeExperiment,
 };
@@ -58,6 +58,9 @@ impl ServiceContract for FlakyService {
         Criteria::of([Criterion::meeting()
             .pass_rate(0.5)
             .name("well-formed")
+            .optional_slack(OptionalSlack::AuthoredPercentage(
+                "012.50%".parse().unwrap(),
+            ))
             .satisfies("well-formed", |response: &String| {
                 if response.contains("bad") {
                     Err(ContractViolation::new("well-formed", "malformed response"))
@@ -141,6 +144,10 @@ fn emitted_artefacts_validate_against_the_published_schema() {
 
     for yaml in &artefacts {
         assert_validates("mavai-explore-1.schema.json", yaml);
+        assert_eq!(
+            as_json(yaml)["statistics"]["criteria"]["well-formed"]["standings"]["optionalSlack"],
+            "012.50%"
+        );
     }
 }
 
@@ -228,6 +235,12 @@ fn emitted_optimize_artefact_validates_against_the_published_schema() {
     let dir = tempfile::tempdir().unwrap();
     let yaml = emit_optimize_artefact(dir.path());
     assert_validates("mavai-optimize-1.schema.json", &yaml);
+    for iteration in as_json(&yaml)["iterations"].as_array().unwrap() {
+        assert_eq!(
+            iteration["statistics"]["criteria"]["well-formed"]["standings"]["optionalSlack"],
+            "012.50%"
+        );
+    }
 }
 
 #[test]
