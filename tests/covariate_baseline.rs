@@ -4,8 +4,6 @@
 //! resolve with matching/mismatched covariates → verify warnings and
 //! verdict record fields.
 
-mod common;
-
 use feotest::experiment::MeasureExperiment;
 use feotest::model::ThresholdOrigin;
 use feotest::ptest::ProbabilisticTest;
@@ -19,6 +17,7 @@ use feotest::verdict::Verdict;
 // Service contract with covariates
 // ---------------------------------------------------------------------------
 
+#[derive(Clone)]
 struct CovariateServiceContract {
     id: &'static str,
     model: &'static str,
@@ -76,7 +75,7 @@ fn matching_covariates_resolves_cleanly() {
     // Establish baseline with model=gpt-4o
     MeasureExperiment::builder()
         .service_contract_id(uc.id().to_owned())
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| uc.clone())
         .samples(200)
         .inputs(&inputs)
         .baseline_dir(dir.path())
@@ -124,7 +123,7 @@ fn mismatched_covariates_produce_warnings() {
     // Establish baseline with model=gpt-4o
     MeasureExperiment::builder()
         .service_contract_id(baseline_uc.id().to_owned())
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| baseline_uc.clone())
         .samples(200)
         .inputs(&inputs)
         .baseline_dir(dir.path())
@@ -175,7 +174,7 @@ fn baseline_provenance_present_with_covariates() {
 
     MeasureExperiment::builder()
         .service_contract_id(uc.id().to_owned())
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| uc.clone())
         .samples(200)
         .inputs(&inputs)
         .baseline_dir(dir.path())
@@ -217,7 +216,7 @@ fn threshold_first_with_covariates_loads_baseline() {
 
     MeasureExperiment::builder()
         .service_contract_id(uc.id().to_owned())
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| uc.clone())
         .samples(200)
         .inputs(&inputs)
         .baseline_dir(dir.path())
@@ -257,7 +256,7 @@ fn console_renders_covariate_warnings() {
 
     MeasureExperiment::builder()
         .service_contract_id(baseline_uc.id().to_owned())
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| baseline_uc.clone())
         .samples(200)
         .inputs(&inputs)
         .baseline_dir(dir.path())

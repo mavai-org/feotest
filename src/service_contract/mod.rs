@@ -41,6 +41,26 @@ pub trait ServiceContract: Send + Sync {
     /// Convention: lowercase with dots as separators (e.g., `"shopping.product.search"`).
     fn id(&self) -> &str;
 
+    /// Name of the invoked service in a persisted baseline's identity.
+    fn service_name(&self) -> &str {
+        self.id()
+    }
+
+    /// Stable key for one input in a persisted baseline. Text inputs have a
+    /// built-in representation. Override this for structured inputs, including
+    /// every field that changes the trial. Keys are hashed before persistence.
+    #[allow(
+        clippy::unused_self,
+        reason = "contract implementations may choose domain-specific keys"
+    )]
+    fn baseline_input_key(&self, input: &Self::Input) -> Option<String> {
+        let value = input as &dyn std::any::Any;
+        value
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| value.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+    }
+
     /// Human-readable description.
     #[allow(
         clippy::unused_self,

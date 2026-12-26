@@ -57,7 +57,7 @@ fn threshold_first_high_pass_rate(_input: &str) -> bool {
 #[probabilistic_test(
     samples = 50,
     confidence = 0.95,
-    spec = "tests/fixtures/test-baseline.yaml"
+    spec = "tests/fixtures/sample_size_first_with_spec.yaml"
 )]
 fn sample_size_first_with_spec(_input: &str) -> bool {
     true
@@ -66,7 +66,7 @@ fn sample_size_first_with_spec(_input: &str) -> bool {
 #[probabilistic_test(
     samples = 50,
     confidence = 0.95,
-    spec = "tests/fixtures/test-baseline.yaml",
+    spec = "tests/fixtures/sample_size_first_with_origin.yaml",
     threshold_origin = "empirical"
 )]
 fn sample_size_first_with_origin(_input: &str) -> bool {

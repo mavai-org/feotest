@@ -241,11 +241,7 @@ where
     let service_contract_id = contract.id().to_owned();
     let contract_criteria = contract.criteria();
     let judges = JudgeIdentity::of(&contract_criteria);
-    let baseline = BaselineContext {
-        covariate_context: judges.extend(baseline.covariate_context),
-        ..baseline
-    };
-
+    let baseline = bind_baseline(contract, inputs, baseline, &judges);
     let prepared = prepare(
         contract,
         &contract_criteria,
@@ -329,6 +325,33 @@ where
         &config,
         warnings,
     )
+}
+
+fn bind_baseline<C: ServiceContract>(
+    contract: &C,
+    inputs: &[C::Input],
+    baseline: BaselineContext,
+    judges: &JudgeIdentity,
+) -> BaselineContext {
+    if let Some(spec) = baseline.pre_resolved_spec.as_ref() {
+        let identity = crate::spec::identity::corpus(contract, inputs)
+            .expect("stored baseline needs a stable input key");
+        assert!(
+            spec.service_contract_id == contract.id()
+                && spec.service_name == contract.service_name()
+                && spec.inputs_identity == identity,
+            "baseline contract, service or input corpus differs from this run"
+        );
+    }
+    BaselineContext {
+        spec_resolver: baseline.spec_resolver.map(|resolver| {
+            let identity = crate::spec::identity::corpus(contract, inputs)
+                .expect("persisted baselines require baseline_input_key for structured inputs");
+            resolver.for_binding(contract.service_name(), identity)
+        }),
+        covariate_context: judges.extend(baseline.covariate_context),
+        ..baseline
+    }
 }
 
 /// Resolves the baseline, the sampling plan and the latency constraints.
@@ -1051,15 +1074,14 @@ fn resolve_latency_constraints(
 
 /// Judges the latency constraints after the run on the latencies of the
 /// samples that passed every functional criterion, under the run's mode for
-/// the latency dimension; `None` when the test carries no latency
-/// constraint.
+/// the latency dimension, including descriptive observations for unconstrained tests.
 fn build_latency_dimension(
     constraints: &[ResolvedLatencyConstraint],
     successful_latencies: &[std::time::Duration],
     intent: TestIntent,
     mode: EnforcementMode,
 ) -> Option<LatencyDimension> {
-    if constraints.is_empty() {
+    if constraints.is_empty() && successful_latencies.is_empty() {
         return None;
     }
     #[allow(

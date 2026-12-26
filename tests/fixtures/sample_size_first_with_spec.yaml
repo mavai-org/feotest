@@ -1,0 +1,23 @@
+schemaVersion: mavai-baseline-1
+serviceContractId: sample_size_first_with_spec
+serviceName: sample_size_first_with_spec
+generatedAt: "2026-03-29T10:00:00Z"
+confidenceLevel: 0.95
+inputsIdentity: "ed954e41fa3f395cec1efad3a62700fe6cef1c2e7f39e9ac3f32207ee2542fb2"
+covariateProfile: {}
+execution:
+  samplesPlanned: 200
+  samplesExecuted: 200
+  terminationReason: COMPLETED
+criteria:
+  result:
+    mode: inferential
+    procedure: REGRESSION
+    trials: 200
+    successes: 190
+    observedPassRate: 0.95
+    wilsonLowerBound: 0.9181
+    failureDistribution:
+    - condition: result
+      count: 10
+contentFingerprint: sha256:e7c35a71ddb11c348489778cd4f4c9d696047bc36a64e98b29982ccf01d70baf

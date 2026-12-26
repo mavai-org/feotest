@@ -442,6 +442,7 @@ impl<O: 'static, T: 'static> TransformingBuild<O, T> {
             run_checks(&report_name, &pre_checks, output, reach, &mut tally)?;
             match transform(output) {
                 Err(violation) => {
+                    tally.failed_transform = !tally.has_violations();
                     tally.violate(violation);
                     skip_judges(&post_checks, &mut tally);
                 }

@@ -12,9 +12,12 @@ use crate::model::TokenRow;
 /// Contains all data needed to derive a threshold for probabilistic testing:
 /// observed success rate, confidence interval, sample size, and metadata.
 ///
-/// Serialized to YAML as the `feotest-spec-1` schema.
+/// Serialized to YAML as the `mavai-baseline-1` schema.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(
+    try_from = "super::interchange::Record",
+    into = "super::interchange::Record"
+)]
 // mavai-ref: JVI-EC8CPT3 — do not remove (resolves in mavai-orchestrator)
 pub struct BaselineSpec {
     /// Schema version identifier.
@@ -23,6 +26,15 @@ pub struct BaselineSpec {
     /// The service contract identifier.
     #[serde(rename = "useCaseId")]
     pub service_contract_id: String,
+
+    /// Invoked service in the baseline identity tuple.
+    pub service_name: String,
+    /// Stable fingerprint of the measured corpus.
+    pub inputs_identity: String,
+    /// Per-criterion check standings, first failure attribution and undecided cause counts.
+    pub(crate) evidence: BTreeMap<String, BTreeMap<String, serde_yaml::Value>>,
+    /// Criteria whose target is observational.
+    pub observational: std::collections::BTreeSet<String>,
 
     /// ISO 8601 timestamp of when the spec was generated.
     pub generated_at: String,
@@ -239,18 +251,36 @@ pub struct NormativeJudgementBlock {
 /// thresholds can be re-resolved exactly at verdict time for any chosen
 /// `(percentile, confidence)` pair. This matches the non-parametric
 /// derivation in `mavai-R/R/latency.R::latency_threshold_derive`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LatencyBlock {
     /// Post-warmup successful-response latencies in milliseconds, sorted
     /// ascending.
-    pub latencies_ms: Vec<u64>,
+    pub latencies_ms: Vec<f64>,
 
     /// Sample mean in milliseconds, rounded.
     pub mean_ms: u64,
 
     /// Observed maximum in milliseconds.
     pub max_ms: u64,
+}
+
+impl LatencyBlock {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "summary timings are rounded non-negative milliseconds"
+    )]
+    pub(super) fn from_sorted(ms: Vec<f64>) -> Option<Self> {
+        let max_ms = ms.last()?.round() as u64;
+        let mean_ms = (ms.iter().sum::<f64>() / ms.len() as f64).round() as u64;
+        Some(Self {
+            latencies_ms: ms,
+            mean_ms,
+            max_ms,
+        })
+    }
 }
 
 /// Success rate statistics within a baseline spec.
@@ -291,8 +321,9 @@ pub struct ExpirationBlock {
 }
 
 /// Cost summary within a baseline spec.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct CostBlock {
     /// Total wall-clock time in milliseconds.
     pub total_time_ms: u64,
@@ -369,7 +400,7 @@ impl std::error::Error for SpecLoadError {
 
 impl BaselineSpec {
     /// The schema version for the current format.
-    pub const SCHEMA_VERSION: &'static str = "feotest-spec-1";
+    pub const SCHEMA_VERSION: &'static str = "mavai-baseline-1";
 
     /// Creates a new baseline spec with required fields.
     #[must_use]
@@ -380,9 +411,14 @@ impl BaselineSpec {
         requirements: RequirementsBlock,
         statistics: StatisticsBlock,
     ) -> Self {
+        let service_contract_id = service_contract_id.into();
         Self {
+            service_name: service_contract_id.clone(),
+            inputs_identity: String::new(),
+            observational: std::collections::BTreeSet::new(),
+            evidence: BTreeMap::new(),
             schema_version: Self::SCHEMA_VERSION.to_string(),
-            service_contract_id: service_contract_id.into(),
+            service_contract_id,
             generated_at: generated_at.into(),
             experiment_id: None,
             footprint: None,
@@ -403,7 +439,35 @@ impl BaselineSpec {
     ///
     /// Returns an error if serialization fails.
     pub fn to_yaml(&self) -> Result<String, serde_yaml::Error> {
-        serde_yaml::to_string(self)
+        let yaml = serde_yaml::to_string(self)?;
+        // YAML 1.1 consumers otherwise decode ISO dates as native timestamps.
+        let timestamp = format!("generatedAt: {}", self.generated_at);
+        Ok(yaml.replacen(
+            &format!("\n{timestamp}\n"),
+            &format!(
+                "\ngeneratedAt: {}\n",
+                serde_json::to_string(&self.generated_at)
+                    .map_err(<serde_yaml::Error as serde::ser::Error>::custom)?
+            ),
+            1,
+        ))
+    }
+
+    /// Serialises an independently verifiable baseline for a file or stream.
+    ///
+    /// # Errors
+    /// Returns a serialisation error for an unidentified corpus or invalid document.
+    pub fn signed_yaml(&self) -> Result<String, serde_yaml::Error> {
+        if self.inputs_identity.is_empty() {
+            return Err(serde::ser::Error::custom(
+                "stored baselines require a stable input key",
+            ));
+        }
+        let mut unsigned = self.clone();
+        unsigned.content_fingerprint = None;
+        let body = unsigned.to_yaml()?;
+        let digest = Sha256::digest(body.as_bytes());
+        Ok(format!("{body}contentFingerprint: sha256:{digest:x}\n"))
     }
 
     /// Deserializes a spec from YAML, verifying content integrity.
@@ -443,9 +507,14 @@ fn verify_integrity(yaml: &str, spec: &BaselineSpec) -> Result<(), SpecLoadError
                 service_contract_id: spec.service_contract_id.clone(),
             })?;
 
-    let hashable = content_before_fingerprint(yaml);
-    let digest = Sha256::digest(hashable.as_bytes());
-    let computed = format!("{digest:x}");
+    let mut hash = Sha256::new();
+    for line in yaml.split_inclusive('\n') {
+        if !line.starts_with("contentFingerprint:") {
+            hash.update(line.as_bytes());
+        }
+    }
+    let digest = hash.finalize();
+    let computed = format!("sha256:{digest:x}");
 
     if computed != *stored {
         return Err(SpecLoadError::IntegrityFailure {
@@ -457,24 +526,12 @@ fn verify_integrity(yaml: &str, spec: &BaselineSpec) -> Result<(), SpecLoadError
     Ok(())
 }
 
-/// Extracts the YAML content before the `contentFingerprint:` line.
-///
-/// The write-side algorithm serializes the spec with `content_fingerprint = None`
-/// (which omits the field entirely), hashes that YAML string, then re-serializes
-/// with the fingerprint included. Because `contentFingerprint` is the last field
-/// in the struct, the YAML content before the `contentFingerprint:` line is
-/// exactly the string that was hashed at write time.
-fn content_before_fingerprint(yaml: &str) -> &str {
-    yaml.find("\ncontentFingerprint:")
-        .map_or(yaml, |pos| &yaml[..=pos])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn sample_spec() -> BaselineSpec {
-        BaselineSpec::new(
+        let mut spec = BaselineSpec::new(
             "shopping-basket",
             "2026-03-27T10:00:00Z",
             ExecutionBlock {
@@ -499,7 +556,9 @@ mod tests {
                 latency_distribution: None,
                 per_criterion: None,
             },
-        )
+        );
+        spec.inputs_identity = "test-corpus".into();
+        spec
     }
 
     #[test]
@@ -511,7 +570,12 @@ mod tests {
         assert_eq!(restored.schema_version, BaselineSpec::SCHEMA_VERSION);
         assert_eq!(restored.service_contract_id, "shopping-basket");
         assert_eq!(restored.execution.samples_executed, 1000);
-        assert!((restored.requirements.min_pass_rate - 0.7512).abs() < 1e-10);
+        assert!(
+            (restored.requirements.min_pass_rate
+                - super::super::common::wilson_lower_bound(777, 1000))
+            .abs()
+                < 1e-10
+        );
         assert_eq!(restored.statistics.successes, 777);
     }
 
@@ -537,7 +601,7 @@ mod tests {
         spec.statistics.per_criterion = Some(per_criterion);
 
         let yaml = spec.to_yaml().unwrap();
-        assert!(yaml.contains("perCriterion"));
+        assert!(yaml.contains("criteria:"));
 
         let restored = BaselineSpec::parse_yaml(&yaml).unwrap();
         let criterion = &restored.statistics.per_criterion.unwrap()["non-empty"];
@@ -634,7 +698,7 @@ failures: 50
         let yaml = spec.to_yaml().unwrap();
         assert!(!yaml.contains("perCriterion"));
         let restored = BaselineSpec::parse_yaml(&yaml).unwrap();
-        assert!(restored.statistics.per_criterion.is_none());
+        assert_eq!(restored.statistics.per_criterion.unwrap().len(), 1);
     }
 
     #[test]
@@ -642,8 +706,8 @@ failures: 50
         let spec = sample_spec();
         let yaml = spec.to_yaml().unwrap();
         assert!(yaml.contains("schemaVersion"));
-        assert!(yaml.contains("useCaseId"));
-        assert!(yaml.contains("minPassRate"));
+        assert!(yaml.contains("serviceContractId"));
+        assert!(!yaml.contains("minPassRate"));
         assert!(yaml.contains("samplesPlanned"));
     }
 
@@ -658,7 +722,7 @@ failures: 50
     #[test]
     fn schema_version_is_correct() {
         let spec = sample_spec();
-        assert_eq!(spec.schema_version, "feotest-spec-1");
+        assert_eq!(spec.schema_version, "mavai-baseline-1");
     }
 
     /// Builds a YAML string with a valid content fingerprint.
@@ -666,7 +730,7 @@ failures: 50
         let spec = sample_spec();
         let yaml_without_fp = spec.to_yaml().unwrap();
         let digest = Sha256::digest(yaml_without_fp.as_bytes());
-        let fingerprint = format!("{digest:x}");
+        let fingerprint = format!("sha256:{digest:x}");
 
         let mut signed = spec;
         signed.content_fingerprint = Some(fingerprint);
@@ -702,7 +766,7 @@ failures: 50
     fn from_yaml_rejects_tampered_content() {
         let yaml = yaml_with_fingerprint();
         // Tamper: change the observed pass rate
-        let tampered = yaml.replace("observed: 0.777", "observed: 0.999");
+        let tampered = yaml.replace("observedPassRate: 0.777", "observedPassRate: 0.999");
         assert_ne!(yaml, tampered);
 
         let result = BaselineSpec::from_yaml(&tampered);
@@ -717,10 +781,10 @@ failures: 50
     }
 
     #[test]
-    fn from_yaml_rejects_tampered_min_pass_rate() {
+    fn from_yaml_rejects_changed_success_count() {
         let yaml = yaml_with_fingerprint();
         // The adversarial case: lowering minPassRate to make a test pass
-        let tampered = yaml.replace("minPassRate: 0.7512", "minPassRate: 0.5000");
+        let tampered = yaml.replace("successes: 777", "successes: 776");
         assert_ne!(yaml, tampered);
 
         let result = BaselineSpec::from_yaml(&tampered);
@@ -760,6 +824,7 @@ failures: 50
 
     fn sample_spec_with_expiration() -> BaselineSpec {
         let mut spec = sample_spec();
+        spec.generated_at = "2026-04-19T10:00:00Z".into();
         spec.expiration = Some(ExpirationBlock {
             expires_in_days: 30,
             baseline_end_time: "2026-04-19T10:00:00Z".to_string(),
@@ -774,8 +839,8 @@ failures: 50
         let yaml = spec.to_yaml().unwrap();
         assert!(yaml.contains("expiration:"));
         assert!(yaml.contains("expiresInDays: 30"));
-        assert!(yaml.contains("baselineEndTime: 2026-04-19T10:00:00Z"));
-        assert!(yaml.contains("expirationDate: 2026-05-19T10:00:00Z"));
+        assert!(!yaml.contains("baselineEndTime:"));
+        assert!(yaml.contains("expiresAt:"));
 
         let restored = BaselineSpec::parse_yaml(&yaml).unwrap();
         assert_eq!(restored.expiration, spec.expiration);
@@ -793,7 +858,7 @@ failures: 50
         let spec = sample_spec_with_expiration();
         let yaml_without_fp = spec.to_yaml().unwrap();
         let digest = Sha256::digest(yaml_without_fp.as_bytes());
-        let fingerprint = format!("{digest:x}");
+        let fingerprint = format!("sha256:{digest:x}");
         let mut signed = spec;
         signed.content_fingerprint = Some(fingerprint);
         let yaml = signed.to_yaml().unwrap();
@@ -812,7 +877,7 @@ failures: 50
         let spec = sample_spec_with_expiration();
         let yaml_without_fp = spec.to_yaml().unwrap();
         let digest = Sha256::digest(yaml_without_fp.as_bytes());
-        let fingerprint = format!("{digest:x}");
+        let fingerprint = format!("sha256:{digest:x}");
         let mut signed = spec;
         signed.content_fingerprint = Some(fingerprint);
         let yaml = signed.to_yaml().unwrap();
@@ -831,36 +896,10 @@ failures: 50
     }
 
     #[test]
-    fn content_before_fingerprint_extracts_hashable_content() {
-        let yaml = "schemaVersion: feotest-spec-1\nuseCaseId: test\ncontentFingerprint: abc123\n";
-        let hashable = content_before_fingerprint(yaml);
-        assert_eq!(hashable, "schemaVersion: feotest-spec-1\nuseCaseId: test\n");
-    }
-
-    #[test]
-    fn content_before_fingerprint_returns_all_when_no_fingerprint() {
-        let yaml = "schemaVersion: feotest-spec-1\nuseCaseId: test\n";
-        let hashable = content_before_fingerprint(yaml);
-        assert_eq!(hashable, yaml);
-    }
-
-    #[test]
     fn write_and_verify_round_trip() {
         // Simulates the write-side algorithm and verifies the read side accepts it
         let spec = sample_spec();
-        let yaml_without_fp = spec.to_yaml().unwrap();
-        let digest = Sha256::digest(yaml_without_fp.as_bytes());
-        let fingerprint = format!("{digest:x}");
-
-        let mut signed = spec;
-        signed.content_fingerprint = Some(fingerprint);
-        let yaml_with_fp = signed.to_yaml().unwrap();
-
-        // Verify that the hashable content matches what was hashed
-        let hashable = content_before_fingerprint(&yaml_with_fp);
-        assert_eq!(hashable, yaml_without_fp);
-
-        // Verify from_yaml accepts it
+        let yaml_with_fp = spec.signed_yaml().unwrap();
         let loaded = BaselineSpec::from_yaml(&yaml_with_fp).unwrap();
         assert_eq!(loaded.service_contract_id, "shopping-basket");
     }

@@ -130,7 +130,7 @@ pub fn resolve(
         reason = "millisecond latencies fit in f64 mantissa"
     )]
     let baseline_latencies: Vec<f64> = baseline
-        .map(|block| block.latencies_ms.iter().map(|&ms| ms as f64).collect())
+        .map(|block| block.latencies_ms.clone())
         .unwrap_or_default();
     Percentile::ALL
         .iter()
@@ -164,7 +164,10 @@ mod tests {
         LatencyBlock {
             mean_ms: 0,
             max_ms: latencies.last().copied().unwrap_or(0),
-            latencies_ms: latencies,
+            latencies_ms: latencies
+                .into_iter()
+                .map(|ms| u32::try_from(ms).unwrap().into())
+                .collect(),
         }
     }
 

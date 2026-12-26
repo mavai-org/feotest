@@ -94,6 +94,9 @@ impl JudgeCheck {
 /// evaluated once the trial has definitely failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CriterionSampleResult {
+    pub(super) check_states: Vec<(String, super::evidence::CheckState)>,
+    pub(super) delivery_cause: Option<String>,
+    pub(super) failed_transform: bool,
     criterion: String,
     outcome: CriterionOutcome,
     violations: Vec<ContractViolation>,
@@ -105,6 +108,9 @@ impl CriterionSampleResult {
     #[must_use]
     pub fn pass(criterion: impl Into<String>) -> Self {
         Self {
+            check_states: Vec::new(),
+            delivery_cause: None,
+            failed_transform: false,
             criterion: criterion.into(),
             outcome: CriterionOutcome::Pass,
             violations: Vec::new(),
@@ -116,6 +122,9 @@ impl CriterionSampleResult {
     #[must_use]
     pub fn fail(criterion: impl Into<String>, reason: ContractViolation) -> Self {
         Self {
+            check_states: Vec::new(),
+            delivery_cause: None,
+            failed_transform: false,
             criterion: criterion.into(),
             outcome: CriterionOutcome::Fail,
             violations: vec![reason],
@@ -138,6 +147,9 @@ impl CriterionSampleResult {
             CriterionOutcome::Pass
         };
         Self {
+            check_states: Vec::new(),
+            delivery_cause: None,
+            failed_transform: false,
             criterion,
             outcome,
             violations,

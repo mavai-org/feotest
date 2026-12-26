@@ -350,7 +350,20 @@ impl LatencyDimension {
             .iter()
             .map(|c| LatencyEvaluation::judge(c, successful_latencies_ms, intent))
             .collect();
-        Self::from_evaluations(evaluations, successful_samples, mode)
+        let observed_percentiles = Percentile::ALL
+            .into_iter()
+            .filter(|p| successful_samples >= latency::min_samples_for(p.as_fraction()))
+            .map(|p| {
+                (
+                    p,
+                    millis(latency::nearest_rank_percentile(
+                        successful_latencies_ms,
+                        p.as_fraction(),
+                    )),
+                )
+            })
+            .collect();
+        Self::from_evaluations(evaluations, successful_samples, mode, observed_percentiles)
     }
 
     /// Assembles the dimension from its evaluations.
@@ -358,17 +371,8 @@ impl LatencyDimension {
         evaluations: Vec<LatencyEvaluation>,
         successful_samples: u32,
         mode: EnforcementMode,
+        observed_percentiles: Vec<(Percentile, Duration)>,
     ) -> Self {
-        let mut observed_percentiles: Vec<(Percentile, Duration)> = Vec::new();
-        for evaluation in &evaluations {
-            if let Some(observed) = evaluation.observed
-                && !observed_percentiles
-                    .iter()
-                    .any(|(p, _)| *p == evaluation.percentile)
-            {
-                observed_percentiles.push((evaluation.percentile, observed));
-            }
-        }
         let verdict = structural_composite(evaluations.iter().map(|e| e.verdict));
         Self {
             mode,
@@ -400,7 +404,7 @@ impl LatencyDimension {
         self.verdict.is_none_or(|v| v == Verdict::Pass)
     }
 
-    /// Per-percentile observed values, one entry per percentile evaluated.
+    /// Observed values for the percentiles supported by the passing sample count.
     #[must_use]
     pub fn observed_percentiles(&self) -> &[(Percentile, Duration)] {
         &self.observed_percentiles
@@ -441,7 +445,22 @@ impl LatencyDimension {
     #[cfg(test)]
     #[must_use]
     pub fn from_parts(evaluations: Vec<LatencyEvaluation>, successful_samples: u32) -> Self {
-        Self::from_evaluations(evaluations, successful_samples, EnforcementMode::Enforced)
+        let mut observed_percentiles: Vec<(Percentile, Duration)> = Vec::new();
+        for evaluation in &evaluations {
+            if let Some(observed) = evaluation.observed
+                && !observed_percentiles
+                    .iter()
+                    .any(|(p, _)| *p == evaluation.percentile)
+            {
+                observed_percentiles.push((evaluation.percentile, observed));
+            }
+        }
+        Self::from_evaluations(
+            evaluations,
+            successful_samples,
+            EnforcementMode::Enforced,
+            observed_percentiles,
+        )
     }
 
     /// The same dimension under another mode, for testing renderers.
@@ -570,7 +589,7 @@ mod tests {
 
     #[test]
     fn a_saturated_baseline_constraint_has_no_threshold() {
-        let baseline: Vec<u64> = (1..=100).collect();
+        let baseline: Vec<f64> = (1..=100).map(f64::from).collect();
         let constraints = crate::latency::resolver::resolve(
             &crate::latency::LatencyCriterion::empirical().against_baseline(Percentile::P95),
             Some(&crate::spec::baseline::LatencyBlock {

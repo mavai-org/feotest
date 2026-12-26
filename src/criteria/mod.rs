@@ -40,6 +40,7 @@ mod builder;
 mod checks;
 mod counts;
 mod criterion;
+mod evidence;
 mod judged;
 mod result;
 
@@ -147,11 +148,20 @@ impl<O: 'static> Criteria<O> {
                     .iter()
                     .map(|judge| checks::skipped(judge.as_ref()))
                     .collect();
-                CriterionSampleResult::of(
+                let mut result = CriterionSampleResult::of(
                     criterion.name().to_owned(),
                     vec![violation.clone()],
                     skipped,
-                )
+                );
+                result.delivery_cause = Some(undelivered.cause_label());
+                for name in criterion.postconditions() {
+                    if !criterion.judges().iter().any(|j| j.name() == name) {
+                        result
+                            .check_states
+                            .push((name.clone(), evidence::CheckState::Skipped));
+                    }
+                }
+                result
             })
             .collect()
     }

@@ -18,6 +18,7 @@ use crate::spec::selector::{BaselineCandidate, SelectionError, SelectionResult};
 #[derive(Debug, Clone)]
 pub struct SpecResolver {
     spec_dir: PathBuf,
+    binding: Option<(String, String)>,
 }
 
 impl SpecResolver {
@@ -29,7 +30,10 @@ impl SpecResolver {
     pub fn new(default_dir: impl Into<PathBuf>) -> Self {
         let spec_dir =
             std::env::var("FEOTEST_SPEC_DIR").map_or_else(|_| default_dir.into(), PathBuf::from);
-        Self { spec_dir }
+        Self {
+            spec_dir,
+            binding: None,
+        }
     }
 
     /// Creates a resolver with an explicit directory (ignoring env var).
@@ -37,7 +41,15 @@ impl SpecResolver {
     pub fn with_dir(spec_dir: impl Into<PathBuf>) -> Self {
         Self {
             spec_dir: spec_dir.into(),
+            binding: None,
         }
+    }
+
+    /// Limits selection to the measured service and input corpus.
+    #[must_use]
+    pub fn for_binding(mut self, service: &str, inputs_identity: String) -> Self {
+        self.binding = Some((service.to_owned(), inputs_identity));
+        self
     }
 
     /// The directory being searched.
@@ -48,8 +60,7 @@ impl SpecResolver {
 
     /// Resolves a baseline spec for the given service contract ID.
     ///
-    /// Scans the spec directory for YAML files whose name starts with
-    /// the sanitized service contract ID followed by `-`. If multiple candidates
+    /// Walks the spec directory and selects YAML documents by their declared contract. If multiple candidates
     /// exist, the first match is returned. Use [`resolve_with_covariates`]
     /// for covariate-aware selection.
     ///
@@ -109,54 +120,70 @@ impl SpecResolver {
 
     /// Discovers all baseline spec candidates for a service contract.
     ///
-    /// Scans the spec directory for YAML files whose name starts with
-    /// the sanitized service contract ID followed by `-`.
+    /// Walks the spec directory and selects YAML documents by their declared contract.
     pub(crate) fn find_candidates(
         &self,
         service_contract_id: &str,
     ) -> Result<Vec<BaselineCandidate>, SpecResolveError> {
-        let sanitized = service_contract_id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect::<String>();
-        let prefix = format!("{sanitized}-");
-
-        let entries =
-            std::fs::read_dir(&self.spec_dir).map_err(|e| SpecResolveError::NotFound {
-                service_contract_id: service_contract_id.to_string(),
-                path: self.spec_dir.clone(),
-                source: e,
-            })?;
-
         let mut candidates = Vec::new();
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if name_str.starts_with(&prefix) && name_str.ends_with(".yaml") {
+        let io_error = |source| SpecResolveError::NotFound {
+            service_contract_id: service_contract_id.to_owned(),
+            path: self.spec_dir.clone(),
+            source,
+        };
+        let mut dirs = vec![self.spec_dir.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).map_err(io_error)? {
+                let entry = entry.map_err(io_error)?;
+                let kind = entry.file_type().map_err(io_error)?;
                 let path = entry.path();
-                let content =
-                    std::fs::read_to_string(&path).map_err(|e| SpecResolveError::NotFound {
-                        service_contract_id: service_contract_id.to_string(),
+                if kind.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if !kind.is_file()
+                    || !matches!(
+                        path.extension().and_then(|x| x.to_str()),
+                        Some("yaml" | "yml")
+                    )
+                {
+                    continue;
+                }
+                let content = std::fs::read_to_string(&path).map_err(io_error)?;
+                let header: serde_yaml::Value =
+                    serde_yaml::from_str(&content).map_err(|e| SpecResolveError::Integrity {
                         path: path.clone(),
-                        source: e,
+                        source: SpecLoadError::Parse(e),
                     })?;
-                let spec =
-                    BaselineSpec::from_yaml(&content).map_err(|e| SpecResolveError::Integrity {
+                if header["serviceContractId"].as_str() != Some(service_contract_id)
+                    && header["useCaseId"].as_str() != Some(service_contract_id)
+                {
+                    continue;
+                }
+                if !matches!(
+                    header["schemaVersion"].as_str(),
+                    Some("feotest-spec-1" | "mavai-baseline-1")
+                ) {
+                    continue;
+                }
+                let spec = BaselineSpec::from_yaml(&content).map_err(|source| {
+                    SpecResolveError::Integrity {
                         path: path.clone(),
-                        source: e,
-                    })?;
+                        source,
+                    }
+                })?;
+                if self.binding.as_ref().is_some_and(|(service, inputs)| {
+                    service != &spec.service_name || inputs != &spec.inputs_identity
+                }) {
+                    continue;
+                }
                 candidates.push(BaselineCandidate {
-                    filename: name_str.into_owned(),
+                    filename: path.to_string_lossy().into_owned(),
                     spec,
                 });
             }
         }
+        candidates.sort_by(|a, b| a.filename.cmp(&b.filename));
         Ok(candidates)
     }
 
@@ -183,7 +210,7 @@ impl SpecResolver {
 
     /// Writes a baseline spec to the spec directory.
     ///
-    /// The filename encodes the service contract ID, footprint hash, and covariate
+    /// The filename encodes the service and input binding, footprint hash, and covariate
     /// value hashes. See [`crate::spec::namer`] for the filename format.
     ///
     /// # Errors
@@ -199,7 +226,16 @@ impl SpecResolver {
     ) -> Result<PathBuf, std::io::Error> {
         std::fs::create_dir_all(&self.spec_dir)?;
         let footprint = compute_footprint(&spec.service_contract_id, covariate_keys);
-        let filename = baseline_filename(&spec.service_contract_id, &footprint, covariate_profile);
+        if spec.inputs_identity.is_empty() {
+            return Err(std::io::Error::other(
+                "stored baselines require a stable input key",
+            ));
+        }
+        let tuple = serde_json::to_vec(&(&spec.service_name, &spec.inputs_identity))
+            .map_err(std::io::Error::other)?;
+        let binding = format!("{:x}", Sha256::digest(tuple));
+        let stem = format!("{}-{}", spec.service_contract_id, &binding[..16]);
+        let filename = baseline_filename(&stem, &footprint, covariate_profile);
         let path = self.spec_dir.join(filename);
 
         // Enrich the spec with footprint, covariates, and content fingerprint
@@ -211,16 +247,36 @@ impl SpecResolver {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect::<BTreeMap<_, _>>();
 
-        // Serialize without fingerprint, compute SHA-256, then set it
-        enriched.content_fingerprint = None;
-        let yaml_without_fp = enriched.to_yaml().map_err(std::io::Error::other)?;
-        let digest = Sha256::digest(yaml_without_fp.as_bytes());
-        enriched.content_fingerprint = Some(format!("{digest:x}"));
-
-        let yaml = enriched.to_yaml().map_err(std::io::Error::other)?;
-        std::fs::write(&path, yaml)?;
-        Ok(path)
+        let yaml = enriched.signed_yaml().map_err(std::io::Error::other)?;
+        persist(&path, &enriched, &yaml)
     }
+}
+
+fn persist(path: &Path, spec: &BaselineSpec, yaml: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().expect("baseline directory"))?;
+    temp.write_all(yaml.as_bytes())?;
+    let mut candidate = path.to_owned();
+    for suffix in 0u64.. {
+        match temp.persist_noclobber(&candidate) {
+            Ok(_) => return Ok(candidate),
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                temp = error.file;
+            }
+            Err(error) => return Err(error.error),
+        }
+        let stored = SpecResolver::resolve_file(&candidate).map_err(std::io::Error::other)?;
+        if stored.service_contract_id == spec.service_contract_id
+            && stored.service_name == spec.service_name
+            && stored.inputs_identity == spec.inputs_identity
+            && stored.covariates == spec.covariates
+        {
+            temp.persist(&candidate)?;
+            return Ok(candidate);
+        }
+        candidate = path.with_extension(format!("{suffix}.yaml"));
+    }
+    unreachable!("exhausted baseline filenames")
 }
 
 /// Errors that can occur during spec resolution.
@@ -297,7 +353,7 @@ mod tests {
     use std::fs;
 
     fn sample_spec() -> BaselineSpec {
-        BaselineSpec::new(
+        let mut spec = BaselineSpec::new(
             "test-use-case",
             "2026-03-27T10:00:00Z",
             ExecutionBlock {
@@ -322,7 +378,9 @@ mod tests {
                 latency_distribution: None,
                 per_criterion: None,
             },
-        )
+        );
+        spec.inputs_identity = "test-corpus".into();
+        spec
     }
 
     #[test]
@@ -401,7 +459,7 @@ mod tests {
 
         let loaded_spec = resolver.resolve("test-use-case").unwrap();
         assert_eq!(loaded_spec.service_contract_id, "test-use-case");
-        assert!((loaded_spec.requirements.min_pass_rate - 0.85).abs() < 1e-10);
+        assert_eq!(loaded_spec.statistics.successes, spec.statistics.successes);
     }
 
     #[test]
@@ -484,7 +542,7 @@ mod tests {
 
         // Tamper with it
         let content = fs::read_to_string(&path).unwrap();
-        let tampered = content.replace("minPassRate: 0.85", "minPassRate: 0.50");
+        let tampered = content.replace("observedPassRate: 0.9", "observedPassRate: 0.5");
         fs::write(&path, tampered).unwrap();
 
         let result = resolver.resolve("test-use-case");
@@ -506,7 +564,7 @@ mod tests {
 
         // Tamper with it
         let content = fs::read_to_string(&path).unwrap();
-        let tampered = content.replace("observed: 0.9", "observed: 0.5");
+        let tampered = content.replace("observedPassRate: 0.9", "observedPassRate: 0.5");
         fs::write(&path, tampered).unwrap();
 
         let result = SpecResolver::resolve_file(&path);
@@ -549,7 +607,7 @@ mod tests {
         signed.content_fingerprint = None;
         let yaml_without_fp = signed.to_yaml().unwrap();
         let digest = sha2::Sha256::digest(yaml_without_fp.as_bytes());
-        signed.content_fingerprint = Some(format!("{digest:x}"));
+        signed.content_fingerprint = Some(format!("sha256:{digest:x}"));
         let yaml = signed.to_yaml().unwrap();
         let path = dir.path().join("my_service_v2-abcd1234.yaml");
         fs::write(&path, yaml).unwrap();

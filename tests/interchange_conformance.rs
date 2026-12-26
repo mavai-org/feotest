@@ -609,3 +609,58 @@ fn a_judged_optimization_validates_against_the_published_schema() {
     assert_eq!(iteration["statistics"]["criteria"]["sound"]["undecided"], 3);
     assert_eq!(iteration["cost"]["tokens"][1]["caller"], "reluctant");
 }
+
+#[test]
+fn measured_baselines_validate_and_resolve_by_their_contents_and_input_corpus() {
+    use feotest::experiment::MeasureExperiment;
+    use feotest::spec::SpecResolver;
+    let dir = tempfile::tempdir().unwrap();
+    let measure = |inputs: &[String]| {
+        MeasureExperiment::builder()
+            .service_contract_id("flaky")
+            .service_contract(|| FlakyService)
+            .samples(30)
+            .inputs(inputs)
+            .baseline_dir(dir.path())
+            .build()
+            .run()
+    };
+    let inputs = ["ok".to_string(), "bad".to_string()];
+    let first = measure(&inputs);
+    let baseline = first.spec();
+    let path = first.spec_path().unwrap();
+    let yaml = std::fs::read_to_string(path).unwrap();
+    assert_validates("mavai-baseline-1.schema.json", &yaml);
+    let doc = as_json(&yaml);
+    assert_eq!(doc["criteria"]["well-formed"]["trials"], 30);
+    assert_eq!(doc["latency"]["contributingSamples"], 15);
+    assert_eq!(
+        doc["latency"]["sortedPassingLatenciesMs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        15
+    );
+    let sub = dir.path().join("nested");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::rename(path, sub.join("renamed.yml")).unwrap();
+    let resolver = SpecResolver::with_dir(dir.path());
+    let lookup = resolver
+        .clone()
+        .for_binding("flaky", baseline.inputs_identity.clone());
+    assert_eq!(
+        lookup.resolve("flaky").unwrap().inputs_identity,
+        baseline.inputs_identity
+    );
+    assert!(
+        resolver
+            .for_binding("another-service", baseline.inputs_identity.clone())
+            .resolve("flaky")
+            .is_err()
+    );
+    let reversed = measure(&[inputs[1].clone(), inputs[0].clone()]);
+    assert_eq!(baseline.inputs_identity, reversed.spec().inputs_identity);
+    let changed = measure(&inputs[..1]);
+    assert_ne!(baseline.inputs_identity, changed.spec().inputs_identity);
+    assert_ne!(reversed.spec_path(), changed.spec_path());
+}

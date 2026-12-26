@@ -67,7 +67,7 @@ fn render_with_sample_size_first_approach() {
     // Establish a baseline
     feotest::experiment::MeasureExperiment::builder()
         .service_contract_id("transparent-ssf")
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| common::SimpleServiceContract::new("transparent-ssf"))
         .samples(200)
         .inputs(&inputs)
         .baseline_dir(dir.path())

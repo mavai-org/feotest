@@ -116,10 +116,10 @@ fn measure_records_the_judge_as_a_covariate_and_its_configuration_as_provenance(
     let path = measure(dir.path(), "aaaaaaaaaaaa", "2 attempts");
 
     let filename = path.file_name().unwrap().to_string_lossy().into_owned();
-    // advice-<footprint>-<the judge's covariate hash>.yaml
+    // advice-<binding>-<footprint>-<the judge's covariate hash>.yaml
     let parts: Vec<&str> = filename.trim_end_matches(".yaml").split('-').collect();
-    assert_eq!(parts.len(), 3, "{filename}");
-    assert_eq!((parts[1].len(), parts[2].len()), (4, 4), "{filename}");
+    assert_eq!(parts.len(), 4, "{filename}");
+    assert_eq!((parts[2].len(), parts[3].len()), (4, 4), "{filename}");
 
     // The key survives the file: written, read back, integrity checked.
     let stored = BaselineSpec::from_yaml(&std::fs::read_to_string(&path).unwrap()).unwrap();
