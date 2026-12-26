@@ -418,7 +418,7 @@ checksum = "37909eebbb50d72f9059c3b6d82c0463f2ff062c9e95845c43a6c9c0355411be"
 
 [[package]]
 name = "feotest"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "approx",
  "clap",
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "feotest-macros"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proc-macro2",
  "quote",

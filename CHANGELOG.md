@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-26
+
 ### Changed
 
+- The sentinel measurement macro in `feotest-macros` 0.2.1 preserves the declared service contract ID.
 - Measure and sentinel output uses `mavai-baseline-1`. Regenerate stored `feotest-spec-1` baselines. A contract with structured inputs supplies `ServiceContract::baseline_input_key` for persistence. `service_name` identifies the invoked service when its name differs from the contract ID.
 - A run with passing samples records descriptive latency even when the contract declares no latency constraint. Descriptive percentiles follow the methodology's sample minima.
 

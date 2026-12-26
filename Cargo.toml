@@ -16,7 +16,7 @@ allow_attributes_without_reason = "warn"
 
 [package]
 name = "feotest"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Probabilistic testing framework for stochastic services"
@@ -41,7 +41,7 @@ language-model-judge = ["dep:ureq"]
 [dependencies]
 tempfile = { version = "3", default-features = false }
 clap = { version = "4", features = ["derive"] }
-feotest-macros = { path = "feotest-macros", version = "0.2.0" }
+feotest-macros = { path = "feotest-macros", version = "0.2.1" }
 include_dir = "0.7"
 inventory = "0.3"
 # Exact rational recomputation at a decision boundary (Statistical Companion
