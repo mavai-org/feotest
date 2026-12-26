@@ -1,0 +1,9 @@
+format: mavai-contract/1
+contract: polite-greeting
+service: greeter
+criteria:
+  - name: polite
+    threshold: 0.8
+    contains: hello
+inputs:
+  - hello Alice

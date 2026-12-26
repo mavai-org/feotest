@@ -441,6 +441,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "feotest-build"
+version = "0.1.0"
+dependencies = [
+ "quote",
+ "serde",
+ "serde_yaml",
+ "syn",
+]
+
+[[package]]
 name = "feotest-macros"
 version = "0.2.1"
 dependencies = [
