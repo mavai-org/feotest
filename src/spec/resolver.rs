@@ -133,9 +133,9 @@ impl SpecResolver {
         };
         let mut dirs = vec![self.spec_dir.clone()];
         while let Some(dir) = dirs.pop() {
-            for entry in std::fs::read_dir(dir).map_err(&io_error)? {
-                let entry = entry.map_err(&io_error)?;
-                let kind = entry.file_type().map_err(&io_error)?;
+            for entry in std::fs::read_dir(dir).map_err(io_error)? {
+                let entry = entry.map_err(io_error)?;
+                let kind = entry.file_type().map_err(io_error)?;
                 let path = entry.path();
                 if kind.is_dir() {
                     dirs.push(path);
@@ -149,7 +149,7 @@ impl SpecResolver {
                 {
                     continue;
                 }
-                let content = std::fs::read_to_string(&path).map_err(&io_error)?;
+                let content = std::fs::read_to_string(&path).map_err(io_error)?;
                 let header: serde_yaml::Value =
                     serde_yaml::from_str(&content).map_err(|e| SpecResolveError::Integrity {
                         path: path.clone(),
