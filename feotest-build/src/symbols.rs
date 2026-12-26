@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 pub struct Symbols<'a>(BTreeSet<(&'a str, &'a str)>);
 
 impl<'a> Symbols<'a> {
-    pub fn register(&mut self, kind: &'a str, name: &'a str) {
-        self.0.insert((kind, name));
+    pub fn register(&mut self, kind: &'a str, name: &'a str) -> bool {
+        self.0.insert((kind, name))
     }
     pub fn resolve(&self, kind: &str, name: &str) -> Result<(), String> {
         if self.0.contains(&(kind, name)) {

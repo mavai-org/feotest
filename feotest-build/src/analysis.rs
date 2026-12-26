@@ -1,22 +1,18 @@
 //! Static semantics of the text-to-text subset. Only this pass constructs checked IR.
+mod criteria;
 mod rust;
 
 use std::path::Path;
 
 use super::bindings::{Binding, Registry, Resolved};
-use super::syntax::{Contract, Criterion, Services};
+use super::syntax::{Contract, Input, Services};
 
 pub struct TextContract {
     id: String,
     inputs: Vec<String>,
     service: Resolved,
-    check: Contains,
-}
-
-struct Contains {
-    name: String,
-    pass_rate: f64,
-    substring: String,
+    criteria: criteria::Criteria,
+    indexed: bool,
 }
 
 pub enum Diagnostic {
@@ -61,33 +57,24 @@ pub fn check(
             "inputs must contain at least one text input".into(),
         ));
     }
-    let [criterion] = declaration.criteria;
+    let criteria = criteria::Criteria::bind(&declaration, bindings)?;
+    let indexed = declaration
+        .inputs
+        .iter()
+        .any(|i| matches!(i, Input::Expected { .. }));
     Ok(TextContract {
         id: declaration.id,
-        inputs: declaration.inputs,
-        check: Contains::check(criterion)?,
+        inputs: declaration
+            .inputs
+            .into_iter()
+            .map(|i| match i {
+                Input::Text(s) | Input::Expected { input: s, .. } => s,
+            })
+            .collect(),
+        criteria,
+        indexed,
         service: resolve_service(definitions, &declaration.service, bindings)?,
     })
-}
-
-impl Contains {
-    fn check(criterion: Criterion) -> Result<Self, Diagnostic> {
-        if criterion.name.is_empty() {
-            return Err(Diagnostic::Contract(
-                "criteria[0].name must be non-empty".into(),
-            ));
-        }
-        if !(criterion.threshold > 0.0 && criterion.threshold < 1.0) {
-            return Err(Diagnostic::Contract(
-                "criteria[0].threshold must be strictly between zero and one".into(),
-            ));
-        }
-        Ok(Self {
-            name: criterion.name,
-            pass_rate: criterion.threshold,
-            substring: criterion.contains,
-        })
-    }
 }
 
 fn resolve_service(

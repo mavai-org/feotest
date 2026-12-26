@@ -9,23 +9,32 @@ pub struct Contract {
     #[serde(rename = "contract")]
     pub id: String,
     pub service: String,
-    pub inputs: Vec<String>,
-    pub criteria: [Criterion; 1],
+    pub inputs: Vec<Input>,
+    pub criteria: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub transforms: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Criterion {
-    #[serde(default = "criterion_name")]
-    pub name: String,
-    pub threshold: f64,
-    pub contains: String,
+#[serde(untagged)]
+pub enum Input {
+    Text(String),
+    Expected { input: String, expected: Forms },
 }
-
-fn criterion_name() -> String {
-    "criterion-1-contains".into()
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Forms {
+    Many(Vec<serde_json::Value>),
+    One(serde_json::Value),
 }
-
+impl Forms {
+    pub fn iter(&self) -> std::slice::Iter<'_, serde_json::Value> {
+        match self {
+            Self::Many(items) => items.iter(),
+            Self::One(item) => std::slice::from_ref(item).iter(),
+        }
+    }
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Services {

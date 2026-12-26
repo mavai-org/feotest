@@ -12,16 +12,38 @@ pub enum Scalar {
 
 /// A named local text service implementation available to the compiler.
 pub struct Binding<'a> {
+    pub(crate) namespace: &'static str,
     pub(crate) name: &'a str,
-    path: &'a str,
+    pub(crate) path: &'a str,
     parameters: Option<&'a [(&'a str, Scalar)]>,
 }
 
 impl<'a> Binding<'a> {
+    /// Register a named response transformation for a generated typed view.
+    #[must_use]
+    pub const fn transform(name: &'a str, path: &'a str) -> Self {
+        Self {
+            namespace: "transform",
+            name,
+            path,
+            parameters: None,
+        }
+    }
+    /// Register a predicate over the selected Rust value type.
+    #[must_use]
+    pub const fn check(name: &'a str, path: &'a str) -> Self {
+        Self {
+            namespace: "check",
+            name,
+            path,
+            parameters: None,
+        }
+    }
     /// Register an invoker accepting text and a mutable cost account.
     #[must_use]
     pub const fn bare(name: &'a str, path: &'a str) -> Self {
         Self {
+            namespace: "type",
             name,
             path,
             parameters: None,
@@ -37,6 +59,7 @@ impl<'a> Binding<'a> {
         parameters: &'a [(&'a str, Scalar)],
     ) -> Self {
         Self {
+            namespace: "type",
             name,
             path,
             parameters: Some(parameters),
@@ -63,7 +86,7 @@ pub struct Registry<'a>(BTreeMap<&'a str, Registration<'a>>);
 impl<'a> Registry<'a> {
     pub fn new(bindings: &[Binding<'a>]) -> Result<Self, String> {
         let mut entries = BTreeMap::new();
-        for binding in bindings {
+        for binding in bindings.iter().filter(|b| b.namespace == "type") {
             if binding.name.is_empty()
                 || matches!(binding.name, "language-model" | "language-model-judge")
             {

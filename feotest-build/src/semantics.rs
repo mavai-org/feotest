@@ -269,10 +269,14 @@ pub fn contract(data: &Value, paired: Option<&Value>, symbols: &Symbols<'_>) -> 
     let criteria = &data["criteria"];
     let mut expected_default = only;
     for criterion in entries(criteria) {
-        let checks = criterion.get("postconditions").unwrap_or(criterion);
-        let default = forms(checks).find_map(|f| f["parses"].as_str()).or(only);
+        let checks = || std::iter::once(criterion).chain(entries(&criterion["postconditions"]));
+        let mut anchors = checks().filter_map(|f| f["parses"].as_str());
+        let default = match (anchors.next(), anchors.next()) {
+            (Some(view), None) => Some(view),
+            _ => only,
+        };
         expected_default = default;
-        for check in forms(checks) {
+        for check in checks() {
             symbols.check(check)?;
             subject(check, &views, default)?;
             if let Some(s) = paired {

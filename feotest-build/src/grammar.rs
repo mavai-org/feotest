@@ -128,6 +128,43 @@ mod tests {
     }
 
     #[test]
+    fn omitting_each_required_registration_breaks_the_corresponding_valid_case() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("oracle/corpus/valid");
+        let manifest: Manifest =
+            serde_yaml::from_str(include_str!("../oracle/manifest.yaml")).unwrap();
+        for case in manifest.corpus.iter().filter(|c| c.outcome == "loads") {
+            for omitted in &case.requires {
+                let mut symbols = crate::symbols::Symbols::default();
+                for registration in case.requires.iter().filter(|r| *r != omitted) {
+                    let (kind, name) = registration.split_once(':').unwrap();
+                    symbols.register(kind, name);
+                }
+                let (kind, name) = omitted.split_once(':').unwrap();
+                symbols.register("wrong-namespace", name);
+                let path = root.join(&case.file);
+                let result = if case.format == "mavai-contract/1" {
+                    crate::semantics::contract(
+                        &crate::read(&path, Document::Contract).unwrap(),
+                        None,
+                        &symbols,
+                    )
+                } else {
+                    crate::semantics::services(
+                        &crate::read(&path, Document::Services).unwrap(),
+                        &symbols,
+                    )
+                };
+                assert_eq!(
+                    result,
+                    Err(format!("{kind}-unresolved: {name}")),
+                    "{} without {omitted}",
+                    case.file
+                );
+            }
+        }
+    }
+
+    #[test]
     fn semantic_reader_matches_oracle_loads_and_refusals() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("oracle/corpus");
         let manifest: Manifest =

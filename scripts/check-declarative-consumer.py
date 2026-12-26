@@ -145,6 +145,23 @@ def check(directory):
     print("Passed native parity, both YAML rebuilds, referenced file and root override rebuilds, standalone execution, 48 differential cases, oracle factory execution and Rust binding rejection.")
 
 
+def check_scoped_consumer(directory):
+    fixture = COMPILER / "tests/phase2"
+    copy = directory / "scoped"
+    shutil.copytree(fixture, copy, ignore=shutil.ignore_patterns("target"))
+    manifest = copy / "Cargo.toml"
+    manifest.write_text(manifest.read_text().replace('"../../.."', json.dumps(str(COMPILER.parent)))
+                        .replace('"../.."', json.dumps(str(COMPILER))))
+    args = ["cargo", "run", "--locked", "--target-dir", str(directory / "target")]
+    run(copy, args)
+    args.append("--offline")
+    main = copy / "src/main.rs"
+    main.write_text(main.read_text().replace("fn two_words(words: &Vec<String>)", "fn two_words(words: &String)"))
+    run(copy, args, rejection=["type mismatch", "two_words"])
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temporary:
         check(Path(temporary))
+        check_scoped_consumer(Path(temporary))
+        print("Passed generated shared-view, optional-slack, per-input and predicate-signature checks.")

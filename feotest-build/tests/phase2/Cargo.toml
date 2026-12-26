@@ -1,0 +1,13 @@
+[workspace]
+
+[package]
+name = "declared-views"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+feotest = {path = "../../.."}
+
+[build-dependencies]
+feotest-build = {path = "../.."}

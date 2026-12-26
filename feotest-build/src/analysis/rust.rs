@@ -7,11 +7,36 @@ impl TextContract {
             id,
             inputs,
             service,
-            check,
+            criteria,
+            indexed,
         } = self;
-        let name = &check.name;
-        let contains = &check.substring;
-        let threshold = check.pass_rate;
+        let criteria = criteria.rust();
+        let (input_type, input_struct, values, read): (
+            syn::Type,
+            Option<syn::ItemStruct>,
+            Vec<syn::Expr>,
+            syn::Expr,
+        ) = if *indexed {
+            (syn::parse_quote!(Input),Some(syn::parse_quote!(#[derive(Clone,Debug)] pub struct Input {ordinal:usize,pub text: ::std::string::String})),
+            inputs.iter().enumerate().map(|(index,s)|syn::parse_quote!(Input{ordinal:#index,text: ::std::string::String::from(#s)})).collect(),syn::parse_quote!(&input.text))
+        } else {
+            (
+                syn::parse_quote!(::std::string::String),
+                None,
+                inputs
+                    .iter()
+                    .map(|s| syn::parse_quote!(::std::string::String::from(#s)))
+                    .collect(),
+                syn::parse_quote!(input),
+            )
+        };
+        let key: Option<syn::ImplItemFn> = indexed.then(|| {
+            syn::parse_quote!(
+                fn baseline_input_key(&self, input: &Input) -> Option<String> {
+                    Some(input.text.clone())
+                }
+            )
+        });
         let invoker = &service.path;
         let factor_names = service.factors.iter().map(|(k, _)| k).collect::<Vec<_>>();
         let factor_values = service.factors.iter().map(|(_, v)| v).collect::<Vec<_>>();
@@ -20,7 +45,7 @@ impl TextContract {
                 syn::parse_quote! {
                     pub struct Contract { invoke: ::std::boxed::Box<dyn Fn(&str, &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> + Send + Sync> }
                 },
-                syn::parse_quote!((self.invoke)(input, cost)),
+                syn::parse_quote!((self.invoke)(#read, cost)),
             )
         } else {
             (
@@ -29,7 +54,7 @@ impl TextContract {
                 ),
                 syn::parse_quote!({
                     let invoke: fn(&str, &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> = #invoker;
-                    invoke(input, cost)
+                    invoke(#read, cost)
                 }),
             )
         };
@@ -44,14 +69,16 @@ impl TextContract {
             /// The service contract compiled from the two declarations.
             #structure
             #constructor
+            #input_struct
 
             /// Text inputs in declaration order.
-            pub fn inputs() -> ::std::vec::Vec<::std::string::String> {
-                ::std::vec![#(::std::string::String::from(#inputs)),*]
+            pub fn inputs() -> ::std::vec::Vec<#input_type> {
+                ::std::vec![#(#values),*]
             }
 
             impl ::feotest::service_contract::ServiceContract for Contract {
-                type Input = ::std::string::String;
+                type Input = #input_type;
+                #key
                 type Output = ::std::string::String;
 
                 fn id(&self) -> &'static str { #id }
@@ -63,18 +90,12 @@ impl TextContract {
                 fn resolve_covariates(&self) -> ::feotest::spec::CovariateProfile {
                     ::feotest::spec::CovariateProfile::builder().put("serviceType", #kind) #(.put(#factor_names, #factor_values))* .build()
                 }
-                fn invoke(&self, input: &::std::string::String, cost: &mut ::feotest::controls::Cost)
+                fn invoke(&self, input: &#input_type, cost: &mut ::feotest::controls::Cost)
                     -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> {
                     #invoke
                 }
                 fn criteria(&self) -> ::feotest::criteria::Criteria<::std::string::String> {
-                    use ::feotest::criteria::{Criteria, Criterion};
-                    Criteria::of([Criterion::meeting().pass_rate(#threshold).name(#name)
-                        .satisfies("contains", |value: &::std::string::String| {
-                            if value.contains(#contains) { ::std::result::Result::Ok(()) } else {
-                                ::std::result::Result::Err(::feotest::model::ContractViolation::new("contains", ::std::format!("expected substring {:?}", #contains)))
-                            }
-                        }).build()])
+                    #criteria
                 }
             }
         }

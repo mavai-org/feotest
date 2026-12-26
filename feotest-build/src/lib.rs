@@ -70,7 +70,15 @@ pub fn compile_with_bindings(
     let contract = read(contract_path, grammar::Document::Contract)?;
     let mut symbols = symbols::Symbols::default();
     for b in bindings {
-        symbols.register("type", b.name);
+        if b.name.is_empty() || !symbols.register(b.namespace, b.name) {
+            return Err(format!(
+                "empty or duplicate {} registration {:?}",
+                b.namespace, b.name
+            ));
+        }
+        if b.namespace == "transform" && matches!(b.name, "json" | "xml" | "yaml" | "raw") {
+            return Err(format!("reserved transformation name {:?}", b.name));
+        }
     }
     semantics::services(&services, &symbols)
         .map_err(|e| format!("{}: {e}", services_path.display()))?;
