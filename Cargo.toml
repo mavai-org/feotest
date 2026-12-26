@@ -1,5 +1,5 @@
 [workspace]
-members = ["feotest-macros"]
+members = ["feotest-macros", "feotest-build"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

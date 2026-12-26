@@ -45,3 +45,6 @@ jobs:
 
       - name: Test packaged crates as a downstream consumer
         run: python3 scripts/check-packaged-consumer.py
+
+      - name: Test the declarative Cargo consumer
+        run: python3 scripts/check-declarative-consumer.py

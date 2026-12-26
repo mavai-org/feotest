@@ -196,6 +196,7 @@ it behind opaque abstractions.
 
 ## Documentation
 
+- [Compile a text contract and service from YAML](feotest-build/README.md) with a Cargo build script.
 - **[User Guide](docs/USER-GUIDE.md)** — comprehensive guide to the framework's
   concepts, workflows, and API
 - **[feotest-examples](https://github.com/mavai-org/feotest-examples)** — worked

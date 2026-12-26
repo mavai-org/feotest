@@ -1,0 +1,19 @@
+[package]
+name = "feotest-build"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Compile declarative text contracts for feotest in a Cargo build script"
+license = "Apache-2.0"
+repository = "https://github.com/mavai-org/feotest"
+keywords = ["testing", "codegen", "yaml"]
+categories = ["development-tools::build-utils"]
+
+[dependencies]
+prettyplease = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+syn = { version = "2", features = ["full"] }
+
+[lints]
+workspace = true
