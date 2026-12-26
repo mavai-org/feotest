@@ -1,0 +1,8 @@
+# REFUSED: a stock identifier has the shape judge/<name>@<version>
+# (§II.3, judge amendment 2026-12-02).
+format: mavai-services/1
+services:
+  equivalent:
+    type: language-model-judge
+    configuration:
+      system-prompt: { stock: equivalent }

@@ -8,7 +8,7 @@ fn main() -> Result<(), String> {
 }
 ```
 
-The invoker in your crate takes `&str` and `&mut feotest::controls::Cost` and returns `Result<String, feotest::model::InvokeError>`. The compiler supports one service of the registered type with an empty configuration, text inputs and one normative raw-text `contains` criterion. Cargo tracks edits to either file. Include the generated module and use its contract and inputs with the normal feotest runner.
+The invoker in your crate takes `&str` and `&mut feotest::controls::Cost` and returns `Result<String, feotest::model::InvokeError>`. This example uses a service with empty configuration, text inputs and one normative raw-text `contains` criterion. Cargo tracks edits to either file. Include the generated module and use its contract and inputs with the normal feotest runner.
 
 ```rust
 mod generated {
@@ -26,13 +26,13 @@ The [consumer](tests/consumer) includes the declarations, typed binding and a ha
 
 ## Compilation model
 
-The compiler translates two declarations together. The services document is the environment in which a contract's service reference is resolved. The build script supplies a second environment, mapping a local service type to a path in the consumer crate. This release admits one definition and one registration.
+The compiler translates two declarations together. The services document is the environment in which a contract's service reference is resolved. The build script supplies a second environment, mapping a local service type to a path in the consumer crate. The shorthand above supplies one registration. Build scripts can register additional local factories, transformations and predicates with `compile_with_bindings`.
 
 | Pass | Input → output | Invariant on success |
 |---|---|---|
 | Parse | YAML data → contract and services syntax trees | Document fields have the supported shapes. Text literals retain their content and input order. An omitted criterion name expands to `criterion-1-contains`. |
-| Check and resolve | Both syntax trees and the host registration → `TextContract` | The service reference resolves to a definition whose type resolves to the registered invoker. The IR holds that path, the service identity, the ordered text corpus and the checked normative substring criterion. The threshold lies strictly between zero and one. |
-| Lower | `TextContract` → `syn::File` | The generated contract implements the text-to-text feotest interface. User text appears in Rust literal positions. The invoker occupies a Rust path position. |
+| Check and resolve | Both syntax trees and the host registration → `CheckedContract` | The service reference resolves to a definition whose type resolves to the registered invoker. The IR holds that path, the service identity, the typed corpus and the checked criteria. The threshold lies strictly between zero and one. |
+| Lower | `CheckedContract` → `syn::File` | The generated contract implements the feotest service interface for the resolved input type and a text response. User text appears in Rust literal positions. The invoker occupies a Rust path position. |
 | Compile | Printed Rust module plus the consumer crate → executable | rustc resolves the path in the real host crate and checks assignment to the required function-pointer type. |
 
 ### One derivation
@@ -60,3 +60,11 @@ The downstream check compares generated and hand-written verdict records. A seco
 Fix an accepted contract, the resolved host binding `f`, and the ordered inputs `x₁ … xₙ`. For each input `xᵢ` the source semantics call `f(xᵢ, cost)`. On delivery of `yᵢ`, the criterion records whether `yᵢ.contains(needle)`. On an invocation error it propagates the error to feotest. The threshold is metadata on the population of trials; it does not participate in the substring comparison.
 
 Each lowering rule has a corresponding obligation. Input literals must survive the round trip in order, including duplicates. The service invocation must call the selected binding once, pass through the same cost account and return its result. The criterion must install the declared rate and perform the stated comparison on the raw reply. Under those conditions a native run given the same sequence of samples and service results receives the same trial outcomes. Timing and other environmental observations are outside that equivalence.
+
+### Views, inputs and configured services
+
+Enable the matching feotest runtime’s `declarative-json` feature for stock JSON, YAML and XML views and the extended deterministic comparisons. JSON and YAML use RFC 9535 JSONPath. XML uses XPath 1.0. The build validates the expression and the generated criterion shares each transformation across checks on a sample. A registered transformation can return a JSON value or an `XmlDocument` for selection, or a domain type consumed by a registered predicate.
+
+Text services keep the `&str` calling convention. For a fixed positional signature, use `Binding::bare("order", "crate::order").with_inputs(Inputs::Positional(&[Scalar::Text, Scalar::Number, Scalar::Boolean]))`. The compiler checks every declared input and emits separate Rust arguments. Use `Inputs::Structured` for a service that handles a mixed corpus. Its invoker receives a `&DeclaredInput` with typed scalars, arguments or ordered message parts. Cargo tracks any file and named-root override involved in building those inputs. The executable embeds the bytes.
+
+Use `Binding::factory` to pass configuration parameters in Rust signature order. Optional parameters get typed defaults via `with_defaults`. The runner applies service pacing and budget controls. The built-in `language-model` type takes a transport factory registered with `Binding::language_model_adapter`. That factory receives a typed `ModelConfiguration` and returns an invoker over `&DeclaredInput`. The [offline consumer](tests/phase2/oracle) compiles the shared model declaration and checks its provider, sampling settings, structured output and capabilities using a local function. The expanded surface requires the matching workspace runtime. The basic text consumer also runs against the published feotest 0.7.0.

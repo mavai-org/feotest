@@ -1,0 +1,10 @@
+# REFUSED: a retry: block states attempts; delay-ms alone is refused
+# (§II.3, 2026-11-29).
+format: mavai-services/1
+services:
+  support-agent:
+    type: language-model
+    configuration:
+      system-prompt: "You are a helpful support agent."
+      retry:
+        delay-ms: 500

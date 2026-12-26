@@ -5,6 +5,7 @@
 //! definitely failed: it is counted skipped. A judge that gives no verdict
 //! leaves the trial undecided and does not stop the checks after it.
 
+use super::{CheckPolicy, OptionalSlack, policy::Identity};
 use std::sync::Arc;
 
 use crate::criteria::criterion::Reach;
@@ -19,6 +20,16 @@ type Plain<V> = Box<dyn Fn(&V) -> Outcome + Send + Sync>;
 pub enum Check<V> {
     /// A named deterministic check on the value.
     Plain { name: String, check: Plain<V> },
+    View {
+        name: String,
+        policy: CheckPolicy,
+        check: super::view::ViewCheck<V>,
+    },
+    Scoped {
+        name: String,
+        policy: CheckPolicy,
+        check: Plain<V>,
+    },
     /// A named deterministic check on the input and the value.
     PerInput { name: String, check: InputCheck<V> },
     /// A judge asked about a part of the value.
@@ -39,7 +50,10 @@ impl<V> Check<V> {
     /// The check's name: a judged check is named by its judge.
     pub(crate) fn name(&self) -> String {
         match self {
-            Self::Plain { name, .. } | Self::PerInput { name, .. } => name.clone(),
+            Self::Plain { name, .. }
+            | Self::View { name, .. }
+            | Self::Scoped { name, .. }
+            | Self::PerInput { name, .. } => name.clone(),
             Self::Judged(part) => part.judge.name().to_owned(),
         }
     }
@@ -51,21 +65,93 @@ impl<V> Check<V> {
         }
     }
 
+    pub(super) fn policy(&self) -> CheckPolicy {
+        if let Self::Scoped { policy, .. } | Self::View { policy, .. } = self {
+            policy.clone()
+        } else {
+            CheckPolicy::default()
+        }
+    }
+
     pub(crate) const fn reads_input(&self) -> bool {
-        !matches!(self, Self::Plain { .. })
+        match self {
+            Self::Plain { .. } => false,
+            Self::Scoped { policy, .. } | Self::View { policy, .. } => policy.reads_input(),
+            _ => true,
+        }
     }
 }
 
+/// Applicability is evaluated once per sample, before resolving percentage slack.
+pub struct Applicable<'a, V> {
+    checks: &'a [Check<V>],
+    mask: Option<Vec<bool>>,
+}
+
+impl<'a, V> Applicable<'a, V> {
+    pub fn new(checks: &'a [Check<V>], input: Option<&dyn std::any::Any>) -> Self {
+        let scoped = checks
+            .iter()
+            .any(|c| matches!(c,Check::Scoped{policy,..} | Check::View{policy,..} if policy.reads_input()));
+        Self {
+            checks,
+            mask: scoped.then(|| {
+                checks
+                    .iter()
+                    .map(|c| match c {
+                        Check::Scoped { policy, .. } | Check::View { policy, .. } => {
+                            policy.applies(input)
+                        }
+                        _ => true,
+                    })
+                    .collect()
+            }),
+        }
+    }
+    fn iter(&self) -> impl Iterator<Item = &Check<V>> {
+        self.checks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| self.mask.as_ref().is_none_or(|mask| mask[i]).then_some(c))
+    }
+    pub fn optional_count(&self) -> usize {
+        self.iter()
+            .filter(|c| matches!(c,Check::Scoped{policy,..} | Check::View{policy,..} if policy.optional))
+            .count()
+    }
+}
 /// What a criterion's checks have found on one sample so far.
 #[derive(Default)]
 pub struct Tally {
-    check_states: Vec<(String, super::evidence::CheckState)>,
+    slack: Option<OptionalSlack>,
+    allowance: usize,
+    check_states: Vec<(Identity, super::evidence::CheckState)>,
     pub(super) failed_transform: bool,
     violations: Vec<ContractViolation>,
     judge_checks: Vec<JudgeCheck>,
 }
 
 impl Tally {
+    pub(super) fn new(slack: Option<OptionalSlack>, count: usize) -> Self {
+        Self {
+            allowance: slack.as_ref().map_or(0, |v| v.allowance(count)),
+            slack,
+            ..Self::default()
+        }
+    }
+    fn deterministic(&mut self, identity: Identity, outcome: Outcome) {
+        let state = if let Err(v) = outcome {
+            if identity.optional && self.allowance > 0 {
+                self.allowance -= 1;
+            } else {
+                self.violate(v);
+            }
+            super::evidence::CheckState::Failed
+        } else {
+            super::evidence::CheckState::Passed
+        };
+        self.check_states.push((identity, state));
+    }
     pub(super) fn has_violations(&self) -> bool {
         !self.violations.is_empty()
     }
@@ -77,6 +163,7 @@ impl Tally {
         let mut result =
             CriterionSampleResult::of(criterion.to_owned(), self.violations, self.judge_checks);
         result.check_states = self.check_states;
+        result.slack = self.slack;
         result.failed_transform = self.failed_transform;
         result
     }
@@ -89,41 +176,43 @@ impl Tally {
 /// The [`JudgeDefect`] of a judge that cannot be used: the run stops.
 pub fn run_checks<V>(
     criterion: &str,
-    checks: &[Check<V>],
+    checks: &Applicable<'_, V>,
     value: &V,
     reach: &mut Reach<'_>,
     tally: &mut Tally,
 ) -> Result<(), JudgeDefect> {
-    for check in checks {
+    for check in checks.iter() {
         match check {
             Check::Plain { name, check } => {
-                let outcome = check(value);
-                tally.check_states.push((
-                    name.clone(),
-                    if outcome.is_ok() {
-                        super::evidence::CheckState::Passed
-                    } else {
-                        super::evidence::CheckState::Failed
-                    },
-                ));
-                if let Err(violation) = outcome {
-                    tally.violate(violation);
+                tally.deterministic(name.clone().into(), check(value));
+            }
+            Check::View {
+                name,
+                policy,
+                check,
+            } => match check(value, reach) {
+                Ok(outcome) => tally.deterministic(policy.identity(name.clone()), outcome),
+                Err(failure) => {
+                    tally.failed_transform |= !tally.has_violations();
+                    tally.check_states.push((
+                        policy.identity(name.clone()),
+                        super::evidence::CheckState::Skipped,
+                    ));
+                    if !tally.violations.contains(&failure) {
+                        tally.violate(failure);
+                    }
                 }
+            },
+            Check::Scoped {
+                name,
+                check,
+                policy,
+            } => {
+                tally.deterministic(policy.identity(name.clone()), check(value));
             }
             Check::PerInput { name, check } => {
                 let input = reach.input.unwrap_or_else(|| needs_input(criterion, name));
-                let outcome = check.check(input, value);
-                tally.check_states.push((
-                    name.clone(),
-                    if outcome.is_ok() {
-                        super::evidence::CheckState::Passed
-                    } else {
-                        super::evidence::CheckState::Failed
-                    },
-                ));
-                if let Err(violation) = outcome {
-                    tally.violate(violation);
-                }
+                tally.deterministic(name.clone().into(), check.check(input, value));
             }
             Check::Judged(part) => ask(criterion, part, value, reach, tally)?,
         }
@@ -133,11 +222,12 @@ pub fn run_checks<V>(
 
 /// Counts every judge among `checks` skipped: the value they would have
 /// judged was never made.
-pub fn skip_judges<V>(checks: &[Check<V>], tally: &mut Tally) {
+pub fn skip_judges<V>(checks: &Applicable<'_, V>, tally: &mut Tally) {
     for check in checks.iter().filter(|check| check.judge().is_none()) {
-        tally
-            .check_states
-            .push((check.name(), super::evidence::CheckState::Skipped));
+        tally.check_states.push((
+            check.policy().identity(check.name()),
+            super::evidence::CheckState::Skipped,
+        ));
     }
     for judge in checks.iter().filter_map(Check::judge) {
         tally.judge_checks.push(skipped(judge.as_ref()));
@@ -268,12 +358,12 @@ mod tests {
     };
     use crate::model::{ContractViolation, Defect, Outcome};
 
-    fn fails(check: &'static str) -> impl Fn(&String) -> Outcome {
+    pub(super) fn fails(check: &'static str) -> impl Fn(&String) -> Outcome {
         move |_| Err(ContractViolation::new(check, "no"))
     }
 
     /// A scripted judge answering `judgement`, and the count of its calls.
-    fn counted(name: &str, judgement: Judgement) -> (Arc<dyn Judge>, Arc<AtomicUsize>) {
+    pub(super) fn counted(name: &str, judgement: Judgement) -> (Arc<dyn Judge>, Arc<AtomicUsize>) {
         let calls = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&calls);
         let judge = ScriptedJudge::named(name).answering(move |_| {
@@ -283,7 +373,11 @@ mod tests {
         (judge, calls)
     }
 
-    fn on(criterion: &Criterion<String>, input: &str, response: &str) -> CriterionSampleResult {
+    pub(super) fn on(
+        criterion: &Criterion<String>,
+        input: &str,
+        response: &str,
+    ) -> CriterionSampleResult {
         let input = input.to_owned();
         let response = response.to_owned();
         let sample = Sample::new(&input, &response).judged_input(Some(input.clone()));
@@ -575,5 +669,73 @@ mod tests {
             .satisfies("holds", |_: &String| Ok(()))
             .build();
         assert!(!plain.reads_input());
+    }
+}
+
+#[cfg(test)]
+mod scoped_tests {
+    use super::tests::{counted, fails, on};
+    use crate::{
+        criteria::{CheckPolicy, Criterion, OptionalSlack, evidence::Evidence},
+        judging::Judgement,
+    };
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn budget_and_standings_use_only_the_checks_applicable_to_each_input() {
+        for slack in [
+            OptionalSlack::Count(1),
+            OptionalSlack::Percent(50),
+            OptionalSlack::AuthoredPercentage("050.50%".parse().unwrap()),
+        ] {
+            let (judge, calls) = counted("review", Judgement::Pass { explanation: None });
+            let criterion = Criterion::meeting()
+                .pass_rate(0.8)
+                .name("quality")
+                .optional_slack(slack.clone())
+                .satisfies_scoped(
+                    "same",
+                    CheckPolicy::from_origin("criteria/0/postconditions/0").optional(),
+                    fails("same"),
+                )
+                .satisfies_scoped(
+                    "same",
+                    CheckPolicy::from_origin("inputs/0/expected/0")
+                        .optional()
+                        .when(|s: &String| s == "first"),
+                    |_| Ok(()),
+                )
+                .judged_by(judge)
+                .build();
+            let first = on(&criterion, "first", "ok");
+            let second = on(&criterion, "second", "ok");
+            assert!(first.passed());
+            let absolute = matches!(slack, OptionalSlack::Count(_));
+            assert_eq!(second.passed(), absolute);
+            assert_eq!(calls.load(Ordering::SeqCst), if absolute { 2 } else { 1 });
+            let mut evidence = Evidence::new();
+            evidence.record(&first, 0);
+            evidence.record(&second, 1);
+            let standings = &evidence.fields()["standings"];
+            assert_eq!(
+                standings["optionalSlack"].as_str(),
+                Some(slack.to_string().as_str())
+            );
+            let rows: Vec<_> = standings["rows"]
+                .as_sequence()
+                .unwrap()
+                .iter()
+                .filter(|r| r["check"] == "same")
+                .collect();
+            assert_eq!(rows.len(), 3);
+            assert!(rows.iter().all(|r| r["optional"].as_bool() == Some(true)));
+            let per_input = rows
+                .iter()
+                .filter(|r| r["origin"] == "inputs/0/expected/0")
+                .collect::<Vec<_>>();
+            assert_eq!(per_input.len(), 1);
+            assert_eq!(per_input[0]["inputIndex"].as_u64(), Some(0));
+            assert_eq!(per_input[0]["passed"].as_u64(), Some(1));
+        }
     }
 }

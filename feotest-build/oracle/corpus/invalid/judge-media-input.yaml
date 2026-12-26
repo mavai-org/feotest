@@ -1,0 +1,10 @@
+# REFUSED (semantic): a judged form beside an input with a media part;
+# judges take text inputs in this version (Part I, judged
+# postconditions, 2026-12-02). The asset exists in valid/assets/.
+format: mavai-contract/1
+contract: c
+service: advice-agent
+criteria: [{ threshold: 0.9, judge: safe-advice }]
+inputs:
+  - - text: "Is the medicine in this picture safe with alcohol?"
+    - image: ../valid/assets/swatch.png

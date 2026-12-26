@@ -207,8 +207,8 @@
       "properties": {
         "optionalSlack": {
           "type": "string",
-          "pattern": "^[0-9]+%?$",
-          "description": "The criterion's declared optional-check failure budget, verbatim as authored: digits for a count ('2'), digits + % for a percentage ('20%'). Absent iff the contract declares none \u2014 absence is distinguishable from '0', the explicit budget of zero."
+          "pattern": "^[0-9]+(([.][0-9]+)?%)?$",
+          "description": "The criterion's declared optional-check failure budget, verbatim as authored: digits for a count ('2'), a whole or fractional percentage ('20%', '12.50%'). Absent iff the contract declares none \u2014 absence is distinguishable from '0', the explicit budget of zero."
         },
         "rows": {
           "type": "array",

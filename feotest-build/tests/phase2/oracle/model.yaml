@@ -1,0 +1,5 @@
+format: mavai-contract/1
+contract: compiled-model
+service: basket-builder
+inputs: [milk]
+criteria: [{equals: milk}]

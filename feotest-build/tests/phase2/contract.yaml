@@ -1,0 +1,19 @@
+format: mavai-contract/1
+contract: scoped-words
+service: greeter
+transforms: {words: tokenize}
+criteria:
+  - name: check-response
+    threshold: 0.9
+    optional-slack: "050.50%"
+    postconditions:
+      - parses: words
+      - in: words
+        satisfies: two-words
+      - contains: hello
+        optional: true
+inputs:
+  - input: same
+    expected: {contains: sunrise, optional: true}
+  - input: same
+    expected: {contains: moonrise, optional: true}

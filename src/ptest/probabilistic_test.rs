@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use crate::controls::{ExecutionConfig, PacingConfig};
 use crate::model::BudgetExhaustedBehavior;
-use crate::ptest::builder::ThresholdApproach;
 
 /// Entry point for a contract-driven probabilistic test.
 ///
@@ -17,35 +16,14 @@ use crate::ptest::builder::ThresholdApproach;
 /// [`ProbabilisticTest::for_contract`](Self::for_contract).
 pub struct ProbabilisticTest;
 
-/// Builds optional execution config overrides from the simplified
-/// budget/pacing setters.
-pub fn build_config_overrides(
-    approach: &ThresholdApproach,
+/// Overlay explicitly supplied builder settings on the declared controls.
+pub fn apply_config_overrides(
+    mut config: ExecutionConfig,
     time_budget: Option<Duration>,
     token_budget: Option<u64>,
     pacing: Option<&PacingConfig>,
     on_budget_exhausted: Option<BudgetExhaustedBehavior>,
-) -> Option<ExecutionConfig> {
-    if time_budget.is_none()
-        && token_budget.is_none()
-        && pacing.is_none()
-        && on_budget_exhausted.is_none()
-    {
-        return None;
-    }
-
-    let samples = match approach {
-        ThresholdApproach::ThresholdFirst { samples, .. }
-        | ThresholdApproach::SampleSizeFirst { samples, .. } => *samples,
-        // Confidence-first and risk-driven compute samples at runtime. The
-        // runner synthesises its own config in those cases; we cannot
-        // pre-compute here.
-        ThresholdApproach::ConfidenceFirst { .. } | ThresholdApproach::RiskDriven { .. } => {
-            return None;
-        }
-    };
-
-    let mut config = ExecutionConfig::new(samples);
+) -> ExecutionConfig {
     if let Some(budget) = time_budget {
         config = config.with_time_budget(budget);
     }
@@ -58,5 +36,5 @@ pub fn build_config_overrides(
     if let Some(behaviour) = on_budget_exhausted {
         config = config.with_on_budget_exhausted(behaviour);
     }
-    Some(config)
+    config
 }

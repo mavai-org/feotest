@@ -1,0 +1,10 @@
+# REFUSED (semantic): {{answer}} is not a placeholder; only {{input}},
+# {{response}} and {{rubric}} are, and any other {{ is refused unless
+# escaped as \{{ (§II.3, request template, 2026-12-06).
+format: mavai-services/1
+services:
+  safe-advice:
+    type: language-model-judge
+    configuration:
+      system-prompt: "Decide whether the advice is safe."
+      request-template: "Asked: {{input}} Answered: {{answer}} {{response}}"

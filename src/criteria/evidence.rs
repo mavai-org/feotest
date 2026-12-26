@@ -17,21 +17,45 @@ pub enum CheckState {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Evidence {
-    checks: BTreeMap<(u32, String), Counts>,
+    slack: Option<super::OptionalSlack>,
+    checks: BTreeMap<(u32, super::policy::Identity), Counts>,
     failures: BTreeMap<(u32, String, String, Option<String>), u32>,
     undecided: BTreeMap<String, u32>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Counts {
-    passed: u32,
-    failed: u32,
-    skipped: u32,
+pub struct Counts {
+    pub passed: u32,
+    pub failed: u32,
+    pub skipped: u32,
     #[serde(default, skip_serializing_if = "crate::spec::baseline::is_zero")]
-    cannot_judge: u32,
+    pub cannot_judge: u32,
     #[serde(default, skip_serializing_if = "crate::spec::baseline::is_zero")]
-    judge_undelivered: u32,
+    pub judge_undelivered: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Standings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub optional_slack: Option<String>,
+    pub rows: Vec<Standing>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Standing {
+    #[serde(skip)]
+    pub input_origin: bool,
+    pub input_index: u32,
+    pub check: String,
+    pub optional: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    pub observed_fraction: f64,
+    #[serde(flatten)]
+    pub counts: Counts,
 }
 
 impl Counts {
@@ -51,11 +75,13 @@ impl Evidence {
     pub const fn new() -> Self {
         Self {
             checks: BTreeMap::new(),
+            slack: None,
             failures: BTreeMap::new(),
             undecided: BTreeMap::new(),
         }
     }
     pub fn record(&mut self, result: &CriterionSampleResult, index: u32) {
+        self.slack.clone_from(&result.slack);
         for (name, state) in &result.check_states {
             self.checks
                 .entry((index, name.clone()))
@@ -71,7 +97,7 @@ impl Evidence {
                 JudgeCheckOutcome::Judged(Judgement::CannotJudge { .. }) => CheckState::CannotJudge,
             };
             self.checks
-                .entry((index, judge.judge().into()))
+                .entry((index, judge.judge().to_owned().into()))
                 .or_default()
                 .record(state);
         }
@@ -141,29 +167,44 @@ impl Evidence {
                 serde_yaml::to_value(&self.undecided).expect("counts encode"),
             );
         }
-        if !self.checks.is_empty() {
-            let rows: Vec<_> = self
-                .checks
-                .iter()
-                .map(|((index, name), counts)| {
-                    let mut row = json!(counts);
-                    let total = counts.passed
-                        + counts.failed
-                        + counts.skipped
-                        + counts.cannot_judge
-                        + counts.judge_undelivered;
-                    row["inputIndex"] = json!(index);
-                    row["check"] = json!(crate::spec::keys::bounded_identity(name));
-                    row["optional"] = json!(false);
-                    row["observedFraction"] = json!(f64::from(counts.passed) / f64::from(total));
-                    row
-                })
-                .collect();
-            fields.insert(
-                "standings".into(),
-                serde_yaml::to_value(json!({"rows":rows})).expect("standings encode"),
-            );
+        if let Some(standings) = self.standings() {
+            fields.insert("standings".into(), standings);
         }
         fields
+    }
+
+    pub(crate) fn standings(&self) -> Option<serde_yaml::Value> {
+        self.check_standings()
+            .map(|rows| serde_yaml::to_value(serde_json::json!(rows)).expect("standings encode"))
+    }
+
+    pub(crate) fn check_standings(&self) -> Option<Standings> {
+        if self.checks.is_empty() {
+            return None;
+        }
+        let rows = self
+            .checks
+            .iter()
+            .map(|((index, identity), counts)| {
+                let total = counts.passed
+                    + counts.failed
+                    + counts.skipped
+                    + counts.cannot_judge
+                    + counts.judge_undelivered;
+                Standing {
+                    input_index: *index,
+                    input_origin: identity.input_origin,
+                    check: crate::spec::keys::bounded_identity(&identity.name),
+                    optional: identity.optional,
+                    origin: identity.origin.clone(),
+                    observed_fraction: f64::from(counts.passed) / f64::from(total),
+                    counts: counts.clone(),
+                }
+            })
+            .collect();
+        Some(Standings {
+            rows,
+            optional_slack: self.slack.as_ref().map(ToString::to_string),
+        })
     }
 }

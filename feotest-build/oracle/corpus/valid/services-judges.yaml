@@ -1,0 +1,60 @@
+# Judges (§II.3, judge amendment 2026-12-02): the built-in type
+# language-model-judge beside the service it judges. A judge takes every
+# language-model key under the same name except response-schema; its
+# system-prompt is inline, a file, or a stock instruction. A judge may
+# declare retry of its own. The judged contracts of this corpus load
+# against this file (their manifest entries name it under services:), so
+# it declares no run controls: a judge's pacing and budget are the case
+# services-judges-run-controls.yaml.
+format: mavai-services/1
+services:
+  advice-agent:
+    type: language-model
+    configuration:
+      system-prompt: "You answer patients' questions about medicines."
+      model: mock/advice
+      temperature: 0.7
+  advice-agent-json:
+    type: language-model
+    configuration:
+      system-prompt: 'You answer as JSON: {"advice": "...", "sources": [...]}.'
+      model: mock/advice-json
+  guarded-assistant:
+    type: language-model
+    configuration:
+      system-prompt: "You are a helpful assistant behind a guardrail."
+      model: mock/guarded
+  safe-advice:
+    type: language-model-judge
+    configuration:
+      system-prompt: { file: ./assets/judges/safe-advice.md }
+      model: mock/judge-a
+      temperature: 0.0
+      retry:
+        attempts: 3
+        delay-ms: 500
+  plain-language:
+    type: language-model-judge
+    configuration:
+      system-prompt: |
+        Decide whether a reader without medical training could follow the answer.
+        Answer pass if so, fail if not, cannot-judge if the answer is too
+        fragmentary to assess.
+      model: mock/judge-a
+  equivalent:
+    type: language-model-judge
+    configuration:
+      system-prompt: { stock: judge/equivalent@1 }
+      model: mock/judge-b
+      temperature: 0.0
+  answers-the-question:
+    type: language-model-judge
+    configuration:
+      system-prompt: { stock: judge/answers-the-question@1 }
+      model: mock/judge-a
+  refused:
+    type: language-model-judge
+    configuration:
+      system-prompt: { stock: judge/refused@1 }
+      model: mock/judge-a
+      capabilities: [response-schema]

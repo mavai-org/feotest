@@ -1,0 +1,8 @@
+# REFUSED: a judge's system-prompt is required; it states the question
+# the judge answers (§II.3, judge amendment 2026-12-02).
+format: mavai-services/1
+services:
+  safe-advice:
+    type: language-model-judge
+    configuration:
+      model: mock/judge-a

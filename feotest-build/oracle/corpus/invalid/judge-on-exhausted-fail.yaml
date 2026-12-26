@@ -1,0 +1,11 @@
+# REFUSED: on-exhausted: fail on a judge's budget would charge the
+# service with the judge's budget (§II.3; §II.8, 2026-11-29).
+format: mavai-services/1
+services:
+  safe-advice:
+    type: language-model-judge
+    configuration:
+      system-prompt: "Decide whether the advice is safe."
+    budget:
+      tokens: 100000
+      on-exhausted: fail

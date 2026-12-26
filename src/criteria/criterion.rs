@@ -1,5 +1,6 @@
 //! A single assembled criterion: a named, type-erased judgement on a sample.
 
+use super::{CheckPolicy, OptionalSlack, policy::Identity};
 use std::any::Any;
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use crate::judging::{Judge, JudgeDefect};
 /// What a check may read beyond the value it checks: the sample's input, how
 /// that input reads to a judge, and the ledger a judge records its tokens in.
 pub struct Reach<'a> {
+    pub(super) views: super::view::Cache,
     pub(crate) input: Option<&'a dyn Any>,
     pub(crate) judged_input: Option<&'a str>,
     pub(crate) tokens: &'a mut TokenLedger,
@@ -95,6 +97,7 @@ impl<'a, O> Sample<'a, O> {
 
     pub(crate) fn reach<'r>(&'r self, tokens: &'r mut TokenLedger) -> Reach<'r> {
         Reach {
+            views: super::view::Cache::new(),
             input: Some(self.input),
             judged_input: self.judged_input.as_deref(),
             tokens,
@@ -116,6 +119,8 @@ impl<'a, O> Sample<'a, O> {
 // mavai-ref: JVI-JGG2K8= — do not remove (resolves in mavai-orchestrator)
 // mavai-ref: JVI-K90P6S1 — do not remove (resolves in mavai-orchestrator)
 pub struct Criterion<O> {
+    pub(super) deterministic: Vec<(Identity, CheckPolicy)>,
+    pub(super) slack: Option<OptionalSlack>,
     name: String,
     target: CriterionTarget,
     confidence: Option<f64>,
@@ -127,6 +132,8 @@ pub struct Criterion<O> {
 
 /// What a built criterion is made of, besides its target.
 pub struct Parts<O> {
+    pub(super) deterministic: Vec<(Identity, CheckPolicy)>,
+    pub(super) slack: Option<OptionalSlack>,
     pub(crate) name: String,
     pub(crate) confidence: Option<f64>,
     pub(crate) postconditions: Vec<String>,
@@ -139,6 +146,8 @@ impl<O> Criterion<O> {
     pub(crate) fn new(target: CriterionTarget, parts: Parts<O>) -> Self {
         Self {
             name: parts.name,
+            deterministic: parts.deterministic,
+            slack: parts.slack,
             target,
             confidence: parts.confidence,
             postconditions: parts.postconditions,
@@ -185,6 +194,15 @@ impl<O> Criterion<O> {
         self.reads_input
     }
 
+    pub(super) fn with_reach(
+        &self,
+        output: &O,
+        expected: Option<&O>,
+        reach: &mut Reach<'_>,
+    ) -> Result<CriterionSampleResult, JudgeDefect> {
+        (self.evaluate)(output, expected, reach)
+    }
+
     /// Evaluates the criterion on an output alone, for a criterion none of
     /// whose checks reads the input.
     ///
@@ -205,6 +223,7 @@ impl<O> Criterion<O> {
     pub fn evaluate(&self, output: &O, expected: Option<&O>) -> CriterionSampleResult {
         let mut tokens = TokenLedger::new();
         let mut reach = Reach {
+            views: super::view::Cache::new(),
             input: None,
             judged_input: None,
             tokens: &mut tokens,

@@ -1,0 +1,25 @@
+# A judge's run controls (§II.3, judge amendment 2026-12-02; §II.8): a
+# judge may declare pacing and a budget of its own, like any service. Its
+# tokens count against its own budget and never the service's.
+# on-exhausted: fail is refused on a judge (invalid/judge-on-exhausted-fail).
+format: mavai-services/1
+services:
+  advice-agent:
+    type: language-model
+    configuration:
+      system-prompt: "You answer patients' questions about medicines."
+      model: mock/advice
+  safe-advice:
+    type: language-model-judge
+    configuration:
+      system-prompt: { file: ./assets/judges/safe-advice.md }
+      model: mock/judge-a
+      temperature: 0.0
+      retry:
+        attempts: 3
+        delay-ms: 500
+      pacing:
+        max-requests-per-second: 5
+    budget:
+      tokens: 500000
+      on-exhausted: evaluate-partial

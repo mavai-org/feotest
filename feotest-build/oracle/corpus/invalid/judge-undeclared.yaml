@@ -1,0 +1,8 @@
+# REFUSED (semantic): judge: names a service the services file does not
+# declare (Part I, judged postconditions, 2026-12-02). Structurally
+# well-formed; loaded against valid/services-judges.yaml.
+format: mavai-contract/1
+contract: c
+service: advice-agent
+criteria: [{ threshold: 0.9, judge: equivelant }]
+inputs: ["Can children take aspirin?"]

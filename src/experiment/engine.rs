@@ -194,7 +194,7 @@ where
         Err(InvokeError::Defect(defect)) => return Err(SampleAbort::Service(defect)),
         Err(InvokeError::Undelivered(undelivered)) => {
             return Ok(SampleEvaluation {
-                results: criteria.undelivered(&undelivered),
+                results: criteria.undelivered(&undelivered, input),
                 elapsed,
                 service_tokens,
                 judge_tokens: TokenLedger::new(),

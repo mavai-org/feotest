@@ -1,0 +1,15 @@
+# A declared response-schema needs no capability allowance (§II.3,
+# amended 2026-11-30): on the generic endpoint, with no provider and no
+# capabilities: [response-schema] line, this definition loads. An
+# endpoint that rejects the schema at run time is reported as an error.
+format: mavai-services/1
+services:
+  extractor:
+    type: language-model
+    configuration:
+      system-prompt: "Extract the invoice total."
+      response-schema:
+        type: object
+        required: [total]
+        properties:
+          total: { type: number }

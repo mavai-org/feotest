@@ -1,0 +1,5 @@
+format: mavai-contract/1
+contract: paced-positional
+service: paced-echo
+inputs: [[milk, 2, true]]
+criteria: [{threshold: 0.9, equals: milk}]

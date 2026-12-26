@@ -1,0 +1,9 @@
+# REFUSED: retry: is accepted on the two language-model types only; a
+# user type's configuration values are scalars (§II.3, 2026-11-29; §II.7).
+format: mavai-services/1
+services:
+  triage:
+    type: triage
+    configuration:
+      retry:
+        attempts: 3

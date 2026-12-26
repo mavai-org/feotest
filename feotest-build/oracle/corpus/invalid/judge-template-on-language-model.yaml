@@ -1,0 +1,9 @@
+# REFUSED: request-template: is a key of the language-model-judge type
+# only (§II.3, request template, 2026-12-06).
+format: mavai-services/1
+services:
+  advice-agent:
+    type: language-model
+    configuration:
+      system-prompt: "You answer questions."
+      request-template: "{{input}} {{response}}"

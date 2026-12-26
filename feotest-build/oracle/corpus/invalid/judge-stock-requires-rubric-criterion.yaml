@@ -1,0 +1,8 @@
+# REFUSED (semantic): judge/equivalent@1 requires a rubric, and none
+# can be given at criterion level (Part I, stock instructions and the
+# rubric, 2026-12-02).
+format: mavai-contract/1
+contract: c
+service: advice-agent
+criteria: [{ threshold: 0.9, judge: equivalent }]
+inputs: ["Can children take aspirin?"]

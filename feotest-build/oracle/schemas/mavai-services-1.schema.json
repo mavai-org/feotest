@@ -1,0 +1,467 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mavai-org/mavai-R/inst/formats/schemas/mavai-services-1.schema.json",
+  "title": "mavai declarative service-definition file (mavai-services/1)",
+  "description": "Structural schema for the mavai family's declarative service-definition file. It validates the parsed data model of the YAML document. The canonical specification is the prose format specification maintained in the family's internal requirements catalog (MAVAI-SERVICES-FORMAT.md; amendment session 2026-07-25); this schema is its machine-checkable structural projection and never introduces a rule the specification does not state — $comment fields cite the mandating sections. Semantic obligations the schema cannot express (type-registry resolution, factory-signature configuration validation for user types, duplicate-grid-point refusal, stepper/scorer registry resolution, provider capability vetoes, ...) are carried by the conformance corpus manifest. These artefacts are family engineering infrastructure — schemas the implementing frameworks conform to — not a standard for third-party implementations.",
+  "type": "object",
+  "required": ["format", "services"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "mavai-services/1",
+      "$comment": "SII.5: format: MUST be mavai-services/1."
+    },
+    "roots": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*$",
+        "$comment": "Part I, named path anchors (2026-07-29): root names match [a-z][a-z0-9-]*."
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[^/]",
+        "$comment": "Part I, named path anchors (2026-07-29): a relative directory path, resolved against the declaring file's directory. An absolute value is refused — absolute locations are the MAVAI_ROOT_<NAME> override's job (the POSIX spelling is schema-refused; loaders refuse every spelling)."
+      },
+      "$comment": "Part I, named path anchors (2026-07-29): the identical construct to the contract format's, stated once there (MAVAI-CONTRACT-FORMAT.md Part I, named path anchors); roots are per-file, never shared between a contract file and its services file. Reference resolution, undeclared-reference and dead-declaration refusals, directory existence, and the override are loader obligations (semantic, manifest-carried)."
+    },
+    "services": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"minLength": 1},
+      "additionalProperties": {"$ref": "#/$defs/serviceDefinition"}
+    }
+  },
+  "$defs": {
+    "systemPromptValue": {
+      "oneOf": [
+        {"type": "string", "minLength": 1},
+        {
+          "type": "object",
+          "required": ["file"],
+          "additionalProperties": false,
+          "properties": {
+            "file": {"type": "string", "minLength": 1}
+          }
+        }
+      ],
+      "$comment": "SII.3, named-path-anchors amendment (2026-07-29): an inline string, or {file: <path>} — the referenced file decoded as UTF-8 text, the path resolving relative to this file's directory or against a declared root; the resolved string is the covariate exactly as if written inline (resolved-as-used, SII.4; fingerprint law, SII.6)."
+    },
+    "scalarValue": {
+      "type": ["string", "number", "boolean"],
+      "$comment": "SII.7: configuration values are scalars (string, number, boolean) — matching the mavai-explore-1 factors value space."
+    },
+    "serviceDefinition": {
+      "type": "object",
+      "required": ["type", "configuration"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "SII.7: names a service implementation in the type registry — a built-in (language-model, language-model-judge) or a user type registered in host code. Registry resolution is semantic, manifest-carried."
+        },
+        "configuration": {
+          "type": "object",
+          "$comment": "Part I: exactly one configuration: block — the complete set of covariate values the service runs under; no parameter lives anywhere else in the definition (the uniformity rule). Every type's configuration also accepts the reader-level keys (SII.8, run-controls amendment 2026-10-13: pacing); a bare registration's may hold only those, or be empty."
+        },
+        "explorations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "object", "minProperties": 1},
+          "$comment": "Part I / SII.6: builder-style entries, each declaring only the covariates that deviate from the baseline record. An entry restating the baseline (including an empty entry) is refused — duplicate resolved grid points are semantic, manifest-carried."
+        },
+        "optimizations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/optimizationEntry"},
+          "$comment": "Part I (amendment 2026-07-25): a non-empty list of optimize-experiment entries, consumed only by the optimize verb — measure, test, and explore never read it."
+        },
+        "budget": {"$ref": "#/$defs/budget"}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {"type": {"const": "language-model"}},
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "configuration": {"$ref": "#/$defs/languageModelConfiguration"},
+              "explorations": {
+                "items": {"$ref": "#/$defs/languageModelDelta"}
+              },
+              "optimizations": {
+                "items": {
+                  "properties": {"initial": {"$ref": "#/$defs/languageModelDelta"}}
+                }
+              }
+            }
+          },
+          "else": {
+            "if": {
+              "properties": {"type": {"const": "language-model-judge"}},
+              "required": ["type"]
+            },
+            "then": {
+              "properties": {
+                "configuration": {"$ref": "#/$defs/languageModelJudgeConfiguration"},
+                "explorations": {
+                  "items": {"$ref": "#/$defs/languageModelJudgeDelta"}
+                },
+                "optimizations": {
+                  "items": {
+                    "properties": {"initial": {"$ref": "#/$defs/languageModelJudgeDelta"}}
+                  }
+                },
+                "budget": {
+                  "properties": {"on-exhausted": {"enum": ["inconclusive", "evaluate-partial"]}},
+                  "$comment": "SII.3 / SII.8 (2026-11-29): on-exhausted: fail is refused on a judge — it would charge the service with the judge's budget."
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "configuration": {
+                  "properties": {"pacing": {"$ref": "#/$defs/pacing"}},
+                  "additionalProperties": {"$ref": "#/$defs/scalarValue"},
+                  "$comment": "SII.7: for a user-registered type the factory's signature is the configuration schema (validated by the reader at load time, not expressible here); values are scalars. The reader-level pacing key (SII.8) is the reader's, never the factory's."
+                },
+                "explorations": {
+                  "items": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "properties": {"pacing": {"$ref": "#/$defs/pacing"}},
+                    "additionalProperties": {"$ref": "#/$defs/scalarValue"}
+                  }
+                },
+                "optimizations": {
+                  "items": {
+                    "properties": {
+                      "initial": {
+                        "type": "object",
+                        "minProperties": 1,
+                        "properties": {"pacing": {"$ref": "#/$defs/pacing"}},
+                        "additionalProperties": {"$ref": "#/$defs/scalarValue"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "optimizationEntry": {
+      "type": "object",
+      "required": ["stepper", "max-iterations"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"stepper": {"const": "linear-sweep"}}, "required": ["stepper"]},
+          "then": {
+            "required": ["stepper-config"],
+            "properties": {"stepper-config": {"$ref": "#/$defs/linearSweepConfig"}}
+          }
+        },
+        {
+          "if": {"properties": {"stepper": {"const": "refining-grid"}}, "required": ["stepper"]},
+          "then": {
+            "required": ["stepper-config"],
+            "properties": {
+              "stepper-config": {"$ref": "#/$defs/refiningGridConfig"},
+              "scorer": {"const": "pass-rate"},
+              "objective": {"const": "maximize"}
+            },
+            "$comment": "SII.9: refining-grid decides on the all-criteria pass rate, so another scorer or objective: minimize is refused."
+          }
+        }
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$",
+          "$comment": "Part I (amendment 2026-07-25): names the run and its artefact — letters, digits, dots, underscores, hyphens. Required when the definition declares more than one entry, and unique within it — both semantic, manifest-carried."
+        },
+        "stepper": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "Part I: the registered name of the algorithm proposing each next configuration. Registry resolution is semantic, manifest-carried."
+        },
+        "stepper-config": {
+          "type": "object",
+          "$comment": "Part I: bound against the stepper factory's signature — the factory's signature is the schema (SII.7 discipline), validated by the reader at load time, not expressible here. The family built-ins (SII.9) carry their schemas in the allOf above."
+        },
+        "scorer": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "Part I: the registered scorer judging an iteration; default pass-rate."
+        },
+        "objective": {"enum": ["maximize", "minimize"]},
+        "max-iterations": {
+          "type": "integer",
+          "minimum": 1,
+          "$comment": "Part I: required — the cap always bounds the spend."
+        },
+        "no-improvement-window": {
+          "type": "integer",
+          "minimum": 1,
+          "$comment": "Part I: plateau detection; a window the cap can never let fire is advisory-noted, not refused."
+        },
+        "initial": {
+          "type": "object",
+          "minProperties": 1,
+          "$comment": "Part I: iteration 0's configuration replacements, with an exploration entry's overlay semantics; an overlay restating the baseline is refused — semantic, manifest-carried."
+        }
+      }
+    },
+    "linearSweepConfig": {
+      "type": "object",
+      "required": ["key", "step", "stop"],
+      "additionalProperties": false,
+      "$comment": "SII.9 (numeric-steppers amendment, 2026-10-13): the family built-in linear-sweep. That key names a configuration key holding a number is semantic, the reader's.",
+      "properties": {
+        "key": {"type": "string", "minLength": 1},
+        "step": {"type": "number", "not": {"const": 0}, "$comment": "SII.9: a zero step re-measures one configuration forever."},
+        "stop": {"type": "number"}
+      }
+    },
+    "refiningGridConfig": {
+      "type": "object",
+      "required": ["key", "lo", "hi", "step", "min-step"],
+      "additionalProperties": false,
+      "$comment": "SII.9 (numeric-steppers amendment, 2026-10-13): the family built-in refining-grid. lo below hi and min-step at most step are cross-key rules, semantic and manifest-carried.",
+      "properties": {
+        "key": {"type": "string", "minLength": 1},
+        "lo": {"type": "number"},
+        "hi": {"type": "number"},
+        "step": {"type": "number", "exclusiveMinimum": 0},
+        "min-step": {"type": "number", "exclusiveMinimum": 0},
+        "confidence": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+        "min-improvement": {"type": "number", "minimum": 0},
+        "confirmation-epochs": {"type": "integer", "minimum": 0},
+        "prefer": {"enum": ["low", "high"]}
+      }
+    },
+    "languageModelConfiguration": {
+      "type": "object",
+      "required": ["system-prompt"],
+      "additionalProperties": false,
+      "properties": {
+        "system-prompt": {
+          "$ref": "#/$defs/systemPromptValue",
+          "$comment": "SII.3: required — the system prompt is what turns a model into a service, the defining covariate of a language-model-backed service; a configuration without one is refused. An inline string, or {file: <path>} (named-path-anchors amendment, 2026-07-29)."
+        },
+        "provider": {
+          "enum": ["openai", "anthropic", "ollama", "mistral", "apertus"],
+          "$comment": "SII.3: the named vendor integrations; omitted means the generic OpenAI-compatible protocol against the environment-configured endpoint."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "SII.3: optional, with an environment default."
+        },
+        "temperature": {"type": "number"},
+        "top-p": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "$comment": "SII.3, client-factors amendment 2026-07-17: a number in (0, 1], the nucleus-sampling mass."
+        },
+        "thinking": {
+          "enum": ["adaptive", "none"],
+          "$comment": "SII.3, client-factors amendment 2026-07-17: default none. Provider vetoes (anthropic's thinking/sampling exclusion) are semantic, manifest-carried."
+        },
+        "prompt-caching": {
+          "type": "boolean",
+          "$comment": "SII.3, client-factors amendment 2026-07-17: default false; correctness-invariant by construction, stochastic impact confined to latency and cost."
+        },
+        "max-tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16000,
+          "$comment": "SII.3 (adopted 2026-07-25): the output-token ceiling — a distributional factor, fingerprinted; unstated means the format-normative default 4096."
+        },
+        "deadline-ms": {
+          "type": "integer",
+          "minimum": 1,
+          "$comment": "SII.3 (adopted 2026-08-07): how long the reader waits for one response before recording a failed delivery, in whole milliseconds — bounding the whole exchange, not the connection. A distributional factor, fingerprinted. No upper bound is stated here: patience is the author's to spend, and the rule the format enforces is that a reader ships a finite default and records it resolved, never that the number is small."
+        },
+        "response-schema": {
+          "type": "object",
+          "$comment": "SII.3: an inline mapping — the JSON Schema the model is instructed to satisfy, passed through the provider's structured-output mechanism; a covariate unconditionally (the generation-side rule, 2026-07-17). Per-provider support is a load-time refusal, semantic, manifest-carried."
+        },
+        "capabilities": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["response-schema", "prompt-caching", "thinking", "image-input", "document-input", "audio-input"]
+          },
+          "$comment": "SII.3 (amendment 2026-07-25): the author-declared capability allowance — a closed set; the per-modality media capabilities gate the encoding of file-sourced input parts (an undeclared capability is never sent silently). Adapter-encodability refusals are semantic, manifest-carried; the allowance is fingerprinted into provenance."
+        },
+        "pacing": {"$ref": "#/$defs/pacing"},
+        "retry": {"$ref": "#/$defs/retry"}
+      },
+      "$comment": "SII.3: the type: language-model configuration block holds every parameter; no parameter may appear outside it. Token budgets live in the sibling budget: block (SII.8), never here. Secrets never appear in this file — credentials are environment-only."
+    },
+    "languageModelDelta": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "system-prompt": {"$ref": "#/$defs/systemPromptValue"},
+        "provider": {"enum": ["openai", "anthropic", "ollama", "mistral", "apertus"]},
+        "model": {"type": "string", "minLength": 1},
+        "temperature": {"type": "number"},
+        "top-p": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "thinking": {"enum": ["adaptive", "none"]},
+        "prompt-caching": {"type": "boolean"},
+        "max-tokens": {"type": "integer", "minimum": 1, "maximum": 16000},
+        "deadline-ms": {"type": "integer", "minimum": 1},
+        "response-schema": {"type": "object"},
+        "capabilities": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["response-schema", "prompt-caching", "thinking", "image-input", "document-input", "audio-input"]
+          }
+        },
+        "pacing": {"$ref": "#/$defs/pacing"},
+        "retry": {"$ref": "#/$defs/retry"}
+      },
+      "$comment": "Part I / SII.6: a partial language-model configuration — an exploration entry's deviations, or an optimization entry's initial: overlay — the same key vocabulary, nothing required."
+    },
+    "judgeSystemPromptValue": {
+      "oneOf": [
+        {"type": "string", "minLength": 1},
+        {
+          "type": "object",
+          "required": ["file"],
+          "additionalProperties": false,
+          "properties": {
+            "file": {"type": "string", "minLength": 1}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["stock"],
+          "additionalProperties": false,
+          "properties": {
+            "stock": {"type": "string", "pattern": "^judge/[a-z0-9]+(-[a-z0-9]+)*@[1-9][0-9]*$"}
+          }
+        }
+      ],
+      "$comment": "SII.3 (judge amendment, 2026-12-02): a judge's system prompt is an inline string, {file: <path>}, or {stock: judge/<name>@<version>} — a stock instruction shipped byte-identical with every reader; the resolved text is the covariate. That the identifier names a shipped stock instruction is semantic, manifest-carried."
+    },
+    "judgeRequestTemplateValue": {
+      "oneOf": [
+        {"type": "string", "minLength": 1},
+        {
+          "type": "object",
+          "required": ["file"],
+          "additionalProperties": false,
+          "properties": {"file": {"type": "string", "minLength": 1}}
+        }
+      ],
+      "$comment": "SII.3 (request template, 2026-12-06): a judge's own user message, inline or {file: <path>}, sent in place of the default layout with the placeholders {{input}}, {{response}} and {{rubric}} replaced; the resolved text is a member of the fingerprint. That every {{ begins one of the three placeholders or is escaped, and that {{response}} appears, is semantic, manifest-carried."
+    },
+    "languageModelJudgeConfiguration": {
+      "type": "object",
+      "required": ["system-prompt"],
+      "additionalProperties": false,
+      "not": {
+        "required": ["request-template"],
+        "properties": {"system-prompt": {"type": "object", "required": ["stock"]}},
+        "$comment": "SII.3 (request template, 2026-12-06): request-template: beside a stock system prompt is refused — each stock text is written against the default layout."
+      },
+      "properties": {
+        "system-prompt": {"$ref": "#/$defs/judgeSystemPromptValue"},
+        "request-template": {"$ref": "#/$defs/judgeRequestTemplateValue"},
+        "provider": {"enum": ["openai", "anthropic", "ollama", "mistral", "apertus"]},
+        "model": {"type": "string", "minLength": 1},
+        "temperature": {"type": "number"},
+        "top-p": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "thinking": {"enum": ["adaptive", "none"]},
+        "prompt-caching": {"type": "boolean"},
+        "max-tokens": {"type": "integer", "minimum": 1, "maximum": 16000},
+        "deadline-ms": {"type": "integer", "minimum": 1},
+        "capabilities": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["response-schema", "prompt-caching", "thinking", "image-input", "document-input", "audio-input"]
+          }
+        },
+        "pacing": {"$ref": "#/$defs/pacing"},
+        "retry": {"$ref": "#/$defs/retry"}
+      },
+      "$comment": "SII.3 (judge amendment, 2026-12-02): the type: language-model-judge configuration — every language-model key under the same name except response-schema, which is refused because the type fixes the answer to mavai-judgement/1. No capabilities declaration is required of a judge."
+    },
+    "languageModelJudgeDelta": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "system-prompt": {"$ref": "#/$defs/judgeSystemPromptValue"},
+        "request-template": {"$ref": "#/$defs/judgeRequestTemplateValue"},
+        "provider": {"enum": ["openai", "anthropic", "ollama", "mistral", "apertus"]},
+        "model": {"type": "string", "minLength": 1},
+        "temperature": {"type": "number"},
+        "top-p": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "thinking": {"enum": ["adaptive", "none"]},
+        "prompt-caching": {"type": "boolean"},
+        "max-tokens": {"type": "integer", "minimum": 1, "maximum": 16000},
+        "deadline-ms": {"type": "integer", "minimum": 1},
+        "capabilities": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["response-schema", "prompt-caching", "thinking", "image-input", "document-input", "audio-input"]
+          }
+        },
+        "pacing": {"$ref": "#/$defs/pacing"},
+        "retry": {"$ref": "#/$defs/retry"}
+      },
+      "$comment": "SII.3 / SII.6 (judge amendment, 2026-12-02): a partial judge configuration, for a judge explored or optimized as the service under test."
+    },
+    "retry": {
+      "type": "object",
+      "required": ["attempts"],
+      "additionalProperties": false,
+      "properties": {
+        "attempts": {"type": "integer", "minimum": 1},
+        "delay-ms": {"type": "integer", "minimum": 0}
+      },
+      "$comment": "SII.3 (adopted 2026-11-29): the reader-level retry key, inside configuration: on the two language-model types only. attempts counts the tries in all, the first included; delay-ms is the fixed wait between tries, immediate when omitted. Delivery failures only, under SII.3's table. A covariate of a service under test; outside a judge's fingerprint when the judge serves as an instrument."
+    },
+    "pacing": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "max-requests-per-second": {"type": "number", "exclusiveMinimum": 0},
+        "max-requests-per-minute": {"type": "number", "exclusiveMinimum": 0},
+        "min-ms-per-sample": {"type": "integer", "minimum": 1}
+      },
+      "$comment": "SII.8 (run-controls amendment, 2026-10-13): the reader-level pacing key, accepted in every type's configuration and never bound to a user factory. At least one of the three; the effective delay is the largest any of them implies, start to start, outside every measured latency. A covariate: fingerprinted, explorable."
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "time-ms": {"type": "integer", "minimum": 1},
+        "tokens": {"type": "integer", "minimum": 1},
+        "token-charge": {"type": "integer", "minimum": 0},
+        "on-exhausted": {"enum": ["inconclusive", "fail", "evaluate-partial"]}
+      },
+      "anyOf": [{"required": ["time-ms"]}, {"required": ["tokens"]}],
+      "$comment": "SII.8 (run-controls amendment, 2026-10-13): a run control beside configuration:, not a covariate, bounding one run of the consuming verb. time-ms or tokens is required; token-charge (default 0) and on-exhausted (default inconclusive) cannot stand alone. Exploration and optimization entries cannot carry it."
+    }
+  }
+}

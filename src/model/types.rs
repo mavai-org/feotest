@@ -91,6 +91,8 @@ impl Serialize for ThresholdOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 // mavai-ref: JVI-KJS8SB7 — do not remove (resolves in mavai-orchestrator)
 pub enum BudgetExhaustedBehavior {
+    /// Report an inconclusive verdict when the budget expires.
+    Inconclusive,
     /// Fail the test immediately.
     Fail,
     /// Evaluate whatever samples have been collected so far.
@@ -215,6 +217,7 @@ impl TerminationInfo {
     #[must_use]
     pub const fn with_exhaustion_behavior(mut self, behavior: BudgetExhaustedBehavior) -> Self {
         self.on_exhausted = Some(match behavior {
+            BudgetExhaustedBehavior::Inconclusive => "INCONCLUSIVE",
             BudgetExhaustedBehavior::Fail => "FAIL",
             BudgetExhaustedBehavior::EvaluatePartial => "EVALUATE_PARTIAL",
         });

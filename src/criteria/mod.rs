@@ -40,9 +40,17 @@ mod builder;
 mod checks;
 mod counts;
 mod criterion;
-mod evidence;
+pub(crate) mod evidence;
+#[cfg(feature = "declarative-json")]
+pub mod json;
+#[cfg(feature = "declarative-json")]
+mod json_selection;
 mod judged;
+mod policy;
 mod result;
+mod view;
+pub use policy::{CheckPolicy, OptionalSlack, Percentage};
+pub use view::SharedView;
 
 pub use builder::{
     Constrained, CriterionBuild, EmpiricalCriterion, MatchingBuild, NormativeCriterion, Open,
@@ -103,9 +111,20 @@ impl<O: 'static> Criteria<O> {
     /// evaluates those.
     #[must_use]
     pub fn evaluate(&self, output: &O, expected: Option<&O>) -> Vec<CriterionSampleResult> {
+        let mut tokens = TokenLedger::new();
+        let mut reach = criterion::Reach {
+            views: view::Cache::new(),
+            input: None,
+            judged_input: None,
+            tokens: &mut tokens,
+        };
         self.criteria
             .iter()
-            .map(|criterion| criterion.evaluate(output, expected))
+            .map(|criterion| {
+                criterion
+                    .with_reach(output, expected, &mut reach)
+                    .expect("a response-only criterion asks no judge")
+            })
             .collect()
     }
 
@@ -126,16 +145,23 @@ impl<O: 'static> Criteria<O> {
         sample: &Sample<'_, O>,
         tokens: &mut TokenLedger,
     ) -> Result<Vec<CriterionSampleResult>, JudgeDefect> {
+        let mut reach = sample.reach(tokens);
         self.criteria
             .iter()
-            .map(|criterion| criterion.evaluate_sample(sample, tokens))
+            .map(|criterion| {
+                criterion.with_reach(sample.output(), sample.expected_value(), &mut reach)
+            })
             .collect()
     }
 
     /// Every criterion's result on a sample whose service delivered
     /// nothing usable: a failure keyed by the delivery cause, with no judge
     /// asked.
-    pub(crate) fn undelivered(&self, undelivered: &Undelivered) -> Vec<CriterionSampleResult> {
+    pub(crate) fn undelivered(
+        &self,
+        undelivered: &Undelivered,
+        input: &dyn std::any::Any,
+    ) -> Vec<CriterionSampleResult> {
         let violation = ContractViolation::new(
             format!("undelivered: {}", undelivered.cause_label()),
             undelivered.message(),
@@ -154,11 +180,12 @@ impl<O: 'static> Criteria<O> {
                     skipped,
                 );
                 result.delivery_cause = Some(undelivered.cause_label());
-                for name in criterion.postconditions() {
-                    if !criterion.judges().iter().any(|j| j.name() == name) {
+                result.slack.clone_from(&criterion.slack);
+                for (identity, policy) in &criterion.deterministic {
+                    if policy.applies(Some(input)) {
                         result
                             .check_states
-                            .push((name.clone(), evidence::CheckState::Skipped));
+                            .push((identity.clone(), evidence::CheckState::Skipped));
                     }
                 }
                 result

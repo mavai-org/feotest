@@ -11,8 +11,8 @@ COMPILER = Path(__file__).resolve().parents[1] / "feotest-build"
 FIXTURE = COMPILER / "tests" / "consumer"
 
 
-def run(directory, args, *, rejection=None):
-    result = subprocess.run(args, cwd=directory, capture_output=True, text=True)
+def run(directory, args, *, rejection=None, env=None):
+    result = subprocess.run(args, cwd=directory, env=env, capture_output=True, text=True)
     if rejection:
         if result.returncode == 0 or not all(text in result.stderr for text in rejection):
             raise AssertionError(f"Expected {rejection} from {args}\n{result.stderr}")
@@ -39,6 +39,66 @@ def check_lowering(consumer, cargo, executable):
         if actual != expected:
             raise AssertionError(f"substring {needle!r}: expected {expected}, got {actual}")
     contract.write_text(original)
+
+
+def check_resources(consumer, cargo, executable):
+    contract = consumer / "contract.yaml"
+    original = contract.read_text()
+    base = consumer / "assets"
+    other = consumer / "alternate"
+    base.mkdir()
+    other.mkdir()
+    contract.write_text(original.split("inputs:")[0] +
+                        'roots: { corpus: assets }\ninputs:\n  - - text: { file: "@corpus/message" }\n')
+    (other / "message").write_text("hello again")
+    env = os.environ.copy()
+    env.pop("MAVAI_ROOT_CORPUS", None)
+    for text, root, expected in [("hello", None, "true"), ("bye", None, "false"),
+                                 ("bye", other, "true"), ("bye", None, "false")]:
+        file = base / "message"
+        if not file.exists() or file.read_text() != text:
+            file.write_text(text)
+        scoped = env | ({"MAVAI_ROOT_CORPUS": str(root)} if root else {})
+        run(consumer, cargo, env=scoped)
+        assert run(consumer, [executable, "--sample-results"]).splitlines()[-1] == expected
+    contract.write_text(original)
+
+
+def check_factory(consumer, cargo, executable):
+    # Compile the oracle's actual service file and registration type.
+    (consumer / "services.yaml").write_bytes(
+        (COMPILER / "oracle/corpus/valid/services-user-type.yaml").read_bytes()
+    )
+    (consumer / "contract.yaml").write_text(
+        (FIXTURE / "contract.yaml").read_text().replace("service: greeter", "service: triage-assistant")
+    )
+    (consumer / "build.rs").write_text("""
+use feotest_build::{Binding, Scalar};
+fn main() -> Result<(), String> {
+    let parameters = [("tone", Scalar::Text), ("certainty", Scalar::Number)];
+    feotest_build::compile_with_bindings("contract.yaml", "services.yaml",
+        &[Binding::factory("triage", "crate::triage", &parameters)])
+}
+""")
+    source = """
+use feotest::{controls::Cost, model::InvokeError, service_contract::ServiceContract};
+mod generated { include!(concat!(env!("OUT_DIR"), "/feotest_contract.rs")); }
+fn triage(tone: &'static str, certainty: f64) -> impl Fn(&str, &mut Cost) -> Result<String, InvokeError> {
+    move |text, _| Ok(format!("{tone} {certainty} {text}"))
+}
+fn main() {
+    let contract = generated::Contract::new();
+    assert_eq!(contract.service_name(), "triage-assistant");
+    assert_eq!(contract.invoke(&generated::inputs()[0], &mut Cost::new("test")).unwrap(),
+               "matter-of-fact 0.9 hello Alice");
+}
+"""
+    main = consumer / "src/main.rs"
+    main.write_text(source)
+    run(consumer, cargo)
+    run(consumer, [executable])
+    main.write_text(source.replace("certainty: f64", "certainty: bool"))
+    run(consumer, cargo, rejection=["mismatched types", "bool"])
 
 
 def check(directory):
@@ -73,6 +133,7 @@ def check(directory):
     run(consumer, cargo, rejection=["contract.yaml", "greeter", "services.yaml"])
     services.write_text(original)
 
+    check_resources(consumer, cargo, executable)
     check_lowering(consumer, cargo, executable)
 
     main = consumer / "src/main.rs"
@@ -80,9 +141,40 @@ def check(directory):
     build = consumer / "build.rs"
     build.write_text(build.read_text().replace("crate::echo", "crate::wrong_signature"))
     run(consumer, cargo, rejection=["mismatched types", "wrong_signature"])
-    print("Passed native parity, both YAML rebuilds, standalone execution, 48 differential cases and Rust binding rejection.")
+    check_factory(consumer, cargo, executable)
+    print("Passed native parity, both YAML rebuilds, referenced file and root override rebuilds, standalone execution, 48 differential cases, oracle factory execution and Rust binding rejection.")
+
+
+def check_scoped_consumer(directory):
+    fixture = COMPILER / "tests/phase2"
+    copy = directory / "scoped"
+    shutil.copytree(fixture, copy, ignore=shutil.ignore_patterns("target"))
+    manifest = copy / "Cargo.toml"
+    manifest.write_text(manifest.read_text().replace('"../../.."', json.dumps(str(COMPILER.parent)))
+                        .replace('"../.."', json.dumps(str(COMPILER))))
+    args = ["cargo", "run", "--locked", "--target-dir", str(directory / "target")]
+    run(copy, args)
+    args.append("--offline")
+    main = copy / "src/main.rs"
+    oracle = COMPILER / "oracle/corpus/valid/contract-boolean-comparison.yaml"
+    shutil.copyfile(oracle, copy / "contract.yaml")
+    (copy / "services.yaml").write_text("format: mavai-services/1\nservices: {buildings-annotator: {type: echo, configuration: {}}}\n")
+    scoped = main.read_text()
+    main.write_text((fixture / "boolean.rs").read_text())
+    run(copy, args)
+    shutil.copyfile(fixture / "contract.yaml", copy / "contract.yaml")
+    shutil.copyfile(fixture / "services.yaml", copy / "services.yaml")
+    main.write_text(scoped.replace("fn two_words(words: &Vec<String>)", "fn two_words(words: &String)"))
+    run(copy, args, rejection=["type mismatch", "two_words"])
+
+
+    for name, target in [("main.rs", main), ("build.rs", copy / "build.rs"), ("paced.yaml", copy / "paced.yaml"), ("projections.yaml", copy / "projections.yaml"), ("model.yaml",copy / "model.yaml")]:
+        shutil.copyfile(fixture / "oracle" / name, target)
+    run(copy, args, env=os.environ | {"FEOTEST_ORACLE": str(COMPILER / "oracle/corpus/valid")})
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temporary:
         check(Path(temporary))
+        check_scoped_consumer(Path(temporary))
+        print("Passed generated shared views, optional slack, input-scoped expectations, oracle comparisons, stock and registered projections, embedded media, positional bindings, run controls and predicate-signature checks.")

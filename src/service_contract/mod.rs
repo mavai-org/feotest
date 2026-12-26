@@ -7,6 +7,10 @@
 
 use std::fmt;
 
+pub mod declared_input;
+pub mod model_configuration;
+/// Canonical value of a typed input.
+pub type InputIdentity = serde_json::Value;
 mod judges;
 
 pub(crate) use judges::JudgeIdentity;
@@ -59,6 +63,24 @@ pub trait ServiceContract: Send + Sync {
             .downcast_ref::<String>()
             .cloned()
             .or_else(|| value.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+    }
+
+    /// Structured canonical input for a declarative corpus.
+    fn typed_input_identity(&self, _input: &Self::Input) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// Apply declared run controls to a newly planned run.
+    fn configure_run(
+        &self,
+        config: crate::controls::ExecutionConfig,
+    ) -> crate::controls::ExecutionConfig {
+        config
+    }
+
+    /// Statistical intent authored in the declaration.
+    fn test_intent(&self) -> crate::statistics::rules::TestIntent {
+        crate::statistics::rules::TestIntent::Verification
     }
 
     /// Human-readable description.

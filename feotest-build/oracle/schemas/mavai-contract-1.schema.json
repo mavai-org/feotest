@@ -1,0 +1,587 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mavai-org/mavai-R/inst/formats/schemas/mavai-contract-1.schema.json",
+  "title": "mavai declarative contract file (mavai-contract/1)",
+  "description": "Structural schema for the mavai family's declarative contract file. It validates the parsed data model of the YAML document (YAML is the file encoding; the schema addresses the resulting structure). The canonical specification is the prose format specification maintained in the family's internal requirements catalog (MAVAI-CONTRACT-FORMAT.md, v0 frozen; amendment session 2026-07-25; value-comparison, boolean-comparison, partial-credit, and default-view amendments 2026-07-27); this schema is its machine-checkable structural projection and never introduces a rule the specification does not state — $comment fields cite the mandating sections. Semantic obligations the schema cannot express (view-reference resolution, per-input expectations requiring a single criterion, selection-expression syntax, non-decreasing latency ceilings, file-path resolution, ...) are carried by the conformance corpus manifest. These artefacts are family engineering infrastructure — schemas the implementing frameworks conform to — not a standard for third-party implementations.",
+  "type": "object",
+  "required": ["format", "contract", "service", "criteria", "inputs"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "mavai-contract/1",
+      "$comment": "Part I, Keys: the format identifier MUST be mavai-contract/1 for this version."
+    },
+    "contract": {
+      "type": "string",
+      "minLength": 1,
+      "$comment": "Part I, Keys: author-chosen name; the instantiated contract's identity (SII.2)."
+    },
+    "service": {
+      "type": "string",
+      "minLength": 1,
+      "$comment": "Part I, Keys: the name of the registered service binding (SII.3)."
+    },
+    "roots": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*$",
+        "$comment": "Part I, named path anchors (2026-07-29): root names match [a-z][a-z0-9-]*."
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[^/]",
+        "$comment": "Part I, named path anchors (2026-07-29): a relative directory path, resolved against the declaring file's directory. An absolute value is refused — absolute locations are the MAVAI_ROOT_<NAME> override's job (the POSIX spelling is schema-refused; loaders refuse every spelling)."
+      },
+      "$comment": "Part I, named path anchors (2026-07-29): named anchors for file-referencing positions, referenced as @<name>/... from file-sourced parts. Reference resolution, undeclared-reference and dead-declaration refusals, directory existence, and the MAVAI_ROOT_<NAME> override are loader obligations (semantic, manifest-carried)."
+    },
+    "transforms": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "not": {"const": "raw"},
+        "$comment": "Part I, Views / SII.10: raw is the reserved name of the untransformed response and cannot be declared as a view."
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "$comment": "Part I, Views: json/xml/yaml are the stock transformations; any other value names a transformation registered in code (registry resolution is semantic, manifest-carried)."
+      }
+    },
+    "criteria": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/criterion"},
+      "$comment": "Part I, criteria section: a list of one or more criterion entries, each its own Bernoulli stream with its own threshold. Criterion-name uniqueness is semantic, manifest-carried."
+    },
+    "inputs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/inputEntry"},
+      "$comment": "Part I, Keys: the fixed, finite input list — the pool the engine cycles over (SII.4). Value shapes per Part I's input-values section (amended 2026-07-25)."
+    },
+    "intent": {
+      "enum": ["verification", "smoke"],
+      "$comment": "Part I, Keys: verification (default) or smoke (SII.5)."
+    },
+    "confidence": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 1,
+      "$comment": "Part I, Keys / SII.4: contract-level confidence level; default 0.95."
+    },
+    "latency": {"$ref": "#/$defs/latency"},
+    "facets": {
+      "not": {},
+      "$comment": "Part III: reserved seam (shape normative, semantics reserved) — a v0 reader rejects facets: with a pointer to the extension-seams section."
+    },
+    "covariates": {
+      "not": {},
+      "$comment": "Part III: reserved seam — rejected by a v0 reader with the seam pointer."
+    },
+    "budget": {
+      "not": {},
+      "$comment": "Part III: reserved seam — rejected by a v0 reader with the seam pointer."
+    },
+    "kind": {
+      "not": {},
+      "$comment": "Part V, run-mode amendment 2026-07-07: kind: is withdrawn — the run mode is the invocation verb."
+    },
+    "samples": {
+      "not": {},
+      "$comment": "SII.4, invocation-time-sizing amendment 2026-07-08: sample sizing left the file — refused naming the --samples flag."
+    },
+    "samples-per-config": {
+      "not": {},
+      "$comment": "SII.4 / Part III explore seam: withdrawn file key — refused naming the --samples-per-config flag."
+    }
+  },
+  "$defs": {
+    "scalar": {
+      "type": ["string", "number", "boolean"],
+      "$comment": "Part I, input-values section / MAVAI-SERVICES-FORMAT.md SII.7: a scalar input, passed to the binding as-is."
+    },
+    "numberOperand": {
+      "type": ["number", "string"],
+      "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+      "$comment": "Part I, value comparison (2026-07-27): a numeric form's operand — a number, or a numeric string (sign/decimal/exponent; quoted where the file encoding's number parsing could lose the intended decimal). Comparison is decimal, not binary float."
+    },
+    "setOperand": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": ["string", "number", "boolean", "null"]},
+      "$comment": "Part I, value comparison (2026-07-27): a set form's operand — at least one element; elements compared by strict JSON value (numbers numeric/decimal, strings exact, booleans and null by identity)."
+    },
+    "setOfOperand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["optional"],
+      "properties": {
+        "required": {"$ref": "#/$defs/setOperand"},
+        "optional": {"$ref": "#/$defs/setOperand"},
+        "min-present": {
+          "oneOf": [
+            {"type": "integer", "minimum": 0},
+            {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?%$"}
+          ],
+          "$comment": "Part I, graded set claims (2026-07-29): the floor over the optional list — a non-negative integer count of distinct members, or an explicit percentage with the % suffix (resolved by floor, exactly as optional-slack). A bare fraction or negative/non-integer count fails here, as mandated."
+        },
+        "refuse-extras": {"type": "boolean"}
+      },
+      "$comment": "Part I, graded set claims (2026-07-29): the composite set-of: operand — membership semantics (a set is a set: duplicates collapse, an operand duplicate is a loader warning, never a refusal). optional: is structurally required: a set-of: without it states equals-set: (refuse-extras true, the default) or contains-set: (false) and is refused naming the sharper form. Overlap between the lists and min-present's bounds against the optional list's distinct size are semantic, manifest-carried."
+    },
+    "filePart": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "oneOf": [
+            {"type": "string"},
+            {
+              "type": "object",
+              "required": ["file"],
+              "additionalProperties": false,
+              "properties": {"file": {"type": "string", "minLength": 1}}
+            }
+          ],
+          "$comment": "Part I, input-values section (amended 2026-07-25): inline text, or {file: <path>} decoded as UTF-8 text."
+        },
+        "audio": {"type": "string", "minLength": 1},
+        "image": {"type": "string", "minLength": 1},
+        "document": {"type": "string", "minLength": 1},
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "Part I, input-values section: the kind with no model wire form — deliver-to-binding only."
+        }
+      },
+      "$comment": "Part I, input-values section (amended 2026-07-25): a file-sourced part — a single-key mapping; the kind is named by the author, never sniffed. Path resolution (relative to the contract file, read at load time, content-hashed into the input identity) is semantic, manifest-carried."
+    },
+    "inputValue": {
+      "oneOf": [
+        {"$ref": "#/$defs/scalar"},
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/scalar"},
+          "$comment": "Part I, input-values section / MAVAI-SERVICES-FORMAT.md SII.7: a flat list of scalars, splatted positionally across the binding's parameters."
+        },
+        {"$ref": "#/$defs/filePart"},
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/filePart"},
+          "$comment": "Part I, input-values section (amended 2026-07-25): parts in message order, forming one ordered multimodal message; a single-part list is the bare part. A list mixing scalars and parts is refused — the disjunction here admits no mixed list."
+        }
+      ]
+    },
+    "criterion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "threshold": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 1,
+          "$comment": "Part I, criteria section: required success rate in (0,1); normative by definition. threshold: empirical stays reserved (Part III) — the string fails this type, as mandated."
+        },
+        "zero-failures": {
+          "type": "boolean",
+          "$comment": "Part I, zero-failures criteria (amendment 2026-11-03): true declares an observational criterion — judged PASS iff no trial failed, with no rate, threshold, confidence or decision rule. false or absent: the criterion's meaning without the amendment."
+        },
+        "tolerate": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 1,
+          "$comment": "Part I / Part V risk-claim amendment 2026-07-12: the empirical criterion's risk claim — the worst true rate the operator accepts, an absolute rate in (0,1)."
+        },
+        "confidence": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 1,
+          "$comment": "Part V risk-claim amendment 2026-07-12: a per-criterion confidence on an empirical criterion, overriding the contract default."
+        },
+        "threshold-origin": {
+          "enum": ["sla", "slo", "policy"],
+          "$comment": "Part III, threshold provenance: sla / slo / policy — a closed set, an unknown origin is refused (clarified 2026-07-25)."
+        },
+        "contract-ref": {"type": "string", "minLength": 1},
+        "optional-slack": {
+          "oneOf": [
+            {"type": "integer", "minimum": 0},
+            {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?%$"}
+          ],
+          "$comment": "Part I, partial credit (2026-07-27): the criterion's optional-check failure budget — a non-negative integer count, or an explicit percentage with the % suffix (resolved by floor over the applicable optional count). The % suffix is the disambiguator: a bare fraction (0.2) or a non-integer count fails here, as mandated."
+        },
+        "postconditions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/postconditionEntry"}
+        },
+        "equals": {"type": "string"},
+        "one-of": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "contains": {"type": "string"},
+        "matches": {"type": "string"},
+        "parses": {"type": "string", "minLength": 1},
+        "satisfies": {"type": "string", "minLength": 1},
+        "eq": {"$ref": "#/$defs/numberOperand"},
+        "ne": {"$ref": "#/$defs/numberOperand"},
+        "not-equals": {"type": "string"},
+        "lt": {"$ref": "#/$defs/numberOperand"},
+        "le": {"$ref": "#/$defs/numberOperand"},
+        "gt": {"$ref": "#/$defs/numberOperand"},
+        "ge": {"$ref": "#/$defs/numberOperand"},
+        "equals-ci": {"type": "string"},
+        "is-null": {
+          "const": true,
+          "$comment": "Part I, value comparison (2026-07-27): is-null takes the literal true as its only operand — the negation is not offered."
+        },
+        "is": {
+          "type": "boolean",
+          "$comment": "Part I, boolean comparison (2026-07-27): boolean identity — the operand is strictly a boolean; the subject must be JSON true/false itself, never its string or numeric projection."
+        },
+        "judge": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "Part I, judged postconditions (amendment 2026-12-02): the name of a service of type language-model-judge declared in the services file; the judge answers pass, fail or cannot-judge for the subject. That the name is declared and of that type, the stock-instruction rubric statement, and the refusal beside a media input are semantic, manifest-carried."
+        }
+      },
+      "anyOf": [
+        {"required": ["postconditions"]},
+        {"required": ["equals"]},
+        {"required": ["one-of"]},
+        {"required": ["contains"]},
+        {"required": ["matches"]},
+        {"required": ["parses"]},
+        {"required": ["satisfies"]},
+        {"required": ["eq"]},
+        {"required": ["ne"]},
+        {"required": ["not-equals"]},
+        {"required": ["lt"]},
+        {"required": ["le"]},
+        {"required": ["gt"]},
+        {"required": ["ge"]},
+        {"required": ["equals-ci"]},
+        {"required": ["is-null"]},
+        {"required": ["is"]},
+        {"required": ["judge"]}
+      ],
+      "not": {
+        "required": ["threshold", "tolerate"],
+        "$comment": "Part I, criteria section: tolerate: alongside threshold: is refused — a stipulated bar has no baseline claim to protect."
+      },
+      "dependentSchemas": {
+        "confidence": {
+          "not": {"required": ["threshold"]},
+          "$comment": "Part I, criteria section (clarified 2026-07-25): a per-criterion confidence: is the empirical criterion's alone — beside threshold: it is refused."
+        },
+        "zero-failures": {
+          "if": {"properties": {"zero-failures": {"const": true}}},
+          "then": {"not": {"anyOf": [{"required": ["threshold"]}, {"required": ["tolerate"]}, {"required": ["confidence"]}]}},
+          "$comment": "Part I, zero-failures criteria (amendment 2026-11-03): zero-failures: true beside threshold:, tolerate: or a per-criterion confidence: is refused — an observational criterion has no rate to require, no risk claim to protect and no confidence level to set."
+        }
+      },
+      "$comment": "Part I, criteria section: content is one or more postcondition forms — declared directly (a compatible subset, all holding together) and/or as a postconditions: list; every criterion declares at least one form of its own (confirmed 2026-07-25). Direct forms judge raw; in:/path: qualifiers belong on postcondition entries."
+    },
+    "postconditionEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "in": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "Part I, subject rule (default-view amendment 2026-07-27): every form judges the view named by its in: qualifier; a path-less check omitting in: judges raw, a path-bearing check omitting in: defaults to the criterion's single parses: view, else the sole declared transform, else refused. That the named or resolved view is declared/resolvable is semantic, manifest-carried."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "Part I, subject rule / SII.10: a selection expression (JSONPath RFC 9535 or XPath 1.0) addressing the subject view's structured value. Expression parseability is semantic, manifest-carried."
+        },
+        "optional": {
+          "const": true,
+          "$comment": "Part I, partial credit (2026-07-27): opts the check out of non-negotiability — relaxable within the criterion's optional-slack budget (absent slack, budget 0: the check must still pass). The only spelling is optional: true — required is the default, not a spelling; false fails this const, as mandated."
+        },
+        "equals": {"type": "string"},
+        "one-of": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "contains": {"type": "string"},
+        "matches": {"type": "string"},
+        "parses": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "Part I, forms catalogue: parses: <view> — the named transformation succeeds on this response. That the view is declared is semantic, manifest-carried."
+        },
+        "satisfies": {"type": "string", "minLength": 1},
+        "eq": {"$ref": "#/$defs/numberOperand"},
+        "ne": {"$ref": "#/$defs/numberOperand"},
+        "not-equals": {"type": "string"},
+        "lt": {"$ref": "#/$defs/numberOperand"},
+        "le": {"$ref": "#/$defs/numberOperand"},
+        "gt": {"$ref": "#/$defs/numberOperand"},
+        "ge": {"$ref": "#/$defs/numberOperand"},
+        "equals-ci": {"type": "string"},
+        "is-null": {
+          "const": true,
+          "$comment": "Part I, value comparison (2026-07-27): is-null takes the literal true as its only operand — the negation is not offered."
+        },
+        "is": {
+          "type": "boolean",
+          "$comment": "Part I, boolean comparison (2026-07-27): boolean identity — the operand is strictly a boolean; the subject must be JSON true/false itself, never its string or numeric projection."
+        },
+        "equals-set": {"$ref": "#/$defs/setOperand"},
+        "contains-set": {"$ref": "#/$defs/setOperand"},
+        "count-equals": {
+          "type": "integer",
+          "minimum": 0,
+          "$comment": "Part I, value comparison (2026-07-27): the selection's cardinality — count-equals: 0 holds on an empty selection."
+        },
+        "set-of": {"$ref": "#/$defs/setOfOperand"},
+        "judge": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "Part I, judged postconditions (amendment 2026-12-02): the name of a service of type language-model-judge declared in the services file; the judge answers pass, fail or cannot-judge for the subject. That the name is declared and of that type, the stock-instruction rubric statement, and the refusal beside a media input are semantic, manifest-carried."
+        }
+      },
+      "oneOf": [
+        {"required": ["equals"]},
+        {"required": ["one-of"]},
+        {"required": ["contains"]},
+        {"required": ["matches"]},
+        {"required": ["parses"]},
+        {"required": ["satisfies"]},
+        {"required": ["eq"]},
+        {"required": ["ne"]},
+        {"required": ["not-equals"]},
+        {"required": ["lt"]},
+        {"required": ["le"]},
+        {"required": ["gt"]},
+        {"required": ["ge"]},
+        {"required": ["equals-ci"]},
+        {"required": ["is-null"]},
+        {"required": ["is"]},
+        {"required": ["equals-set"]},
+        {"required": ["contains-set"]},
+        {"required": ["count-equals"]},
+        {"required": ["set-of"]},
+        {"required": ["judge"]}
+      ],
+      "dependentSchemas": {
+        "path": {
+          "anyOf": [
+            {"required": ["equals"]},
+            {"required": ["one-of"]},
+            {"required": ["contains"]},
+            {"required": ["matches"]},
+            {"required": ["eq"]},
+            {"required": ["ne"]},
+            {"required": ["not-equals"]},
+            {"required": ["lt"]},
+            {"required": ["le"]},
+            {"required": ["gt"]},
+            {"required": ["ge"]},
+            {"required": ["equals-ci"]},
+            {"required": ["is-null"]},
+            {"required": ["is"]},
+            {"required": ["equals-set"]},
+            {"required": ["contains-set"]},
+            {"required": ["count-equals"]},
+            {"required": ["set-of"]},
+            {"required": ["judge"]}
+          ],
+          "$comment": "Part I, subject rule (default-view amendment 2026-07-27): path's subject must be a declared view — named by an explicit in:, or resolved by the path-conditional default (the criterion's single parses: view, else the sole declared transform); resolvability is semantic, manifest-carried. Only a string or value-comparison form MAY carry path:."
+        },
+        "parses": {
+          "not": {"required": ["in"]},
+          "$comment": "Part I, subject rule (clarified 2026-07-25): parses: judges the response itself and names the view under test as its argument — it takes no in: qualifier."
+        },
+        "optional": {
+          "not": {"required": ["parses"]},
+          "$comment": "Part I, partial credit (2026-07-27): optional: on a parses: form is refused — transform failure hard-fails the trial regardless of budget, so the mark would be inert."
+        },
+        "equals-set": {"$ref": "#/$defs/setFormAddressing"},
+        "contains-set": {"$ref": "#/$defs/setFormAddressing"},
+        "count-equals": {"$ref": "#/$defs/setFormAddressing"},
+        "set-of": {"$ref": "#/$defs/setFormAddressing"}
+      },
+      "$comment": "One postcondition entry: exactly one form, optionally in:-qualified and optional:-marked (partial credit, 2026-07-27), string and value-comparison forms optionally path:-qualified under a declared or defaulted view (default-view amendment, 2026-07-27); set forms require path:."
+    },
+    "setFormAddressing": {
+      "required": ["path"],
+      "$comment": "Part I, value comparison (2026-07-27, amended by the default-view amendment): a set form judges the selected values collectively and REQUIRES a path: with a declared-view subject — explicit in:, or the resolved default — since there is no collection over the raw text or a scalar. Subject resolvability is semantic, manifest-carried."
+    },
+    "expectedEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "in": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "optional": {"const": true},
+        "equals": {"type": "string"},
+        "one-of": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "contains": {"type": "string"},
+        "matches": {"type": "string"},
+        "satisfies": {"type": "string", "minLength": 1},
+        "eq": {"$ref": "#/$defs/numberOperand"},
+        "ne": {"$ref": "#/$defs/numberOperand"},
+        "not-equals": {"type": "string"},
+        "lt": {"$ref": "#/$defs/numberOperand"},
+        "le": {"$ref": "#/$defs/numberOperand"},
+        "gt": {"$ref": "#/$defs/numberOperand"},
+        "ge": {"$ref": "#/$defs/numberOperand"},
+        "equals-ci": {"type": "string"},
+        "is-null": {"const": true},
+        "is": {"type": "boolean"},
+        "equals-set": {"$ref": "#/$defs/setOperand"},
+        "contains-set": {"$ref": "#/$defs/setOperand"},
+        "count-equals": {"type": "integer", "minimum": 0},
+        "set-of": {"$ref": "#/$defs/setOfOperand"},
+        "judge": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "Part I, judged postconditions (amendment 2026-12-02): the name of a service of type language-model-judge declared in the services file; the judge answers pass, fail or cannot-judge for the subject. That the name is declared and of that type, the stock-instruction rubric statement, and the refusal beside a media input are semantic, manifest-carried."
+        },
+        "rubric": {
+          "oneOf": [
+            {"type": "string", "minLength": 1},
+            {"type": "object", "required": ["file"], "additionalProperties": false, "properties": {"file": {"type": "string", "minLength": 1}}}
+          ],
+          "$comment": "Part I, judged postconditions (amendment 2026-12-02): guidance for the judge that belongs to this input, inline or {file: <path>}; an operand of judge:, allowed only under an input's expected: and only beside judge:. Sent to the judge only, never to the service under test."
+        }
+      },
+      "oneOf": [
+        {"required": ["equals"]},
+        {"required": ["one-of"]},
+        {"required": ["contains"]},
+        {"required": ["matches"]},
+        {"required": ["satisfies"]},
+        {"required": ["eq"]},
+        {"required": ["ne"]},
+        {"required": ["not-equals"]},
+        {"required": ["lt"]},
+        {"required": ["le"]},
+        {"required": ["gt"]},
+        {"required": ["ge"]},
+        {"required": ["equals-ci"]},
+        {"required": ["is-null"]},
+        {"required": ["is"]},
+        {"required": ["equals-set"]},
+        {"required": ["contains-set"]},
+        {"required": ["count-equals"]},
+        {"required": ["set-of"]},
+        {"required": ["judge"]}
+      ],
+      "dependentSchemas": {
+        "path": {
+          "anyOf": [
+            {"required": ["equals"]},
+            {"required": ["one-of"]},
+            {"required": ["contains"]},
+            {"required": ["matches"]},
+            {"required": ["eq"]},
+            {"required": ["ne"]},
+            {"required": ["not-equals"]},
+            {"required": ["lt"]},
+            {"required": ["le"]},
+            {"required": ["gt"]},
+            {"required": ["ge"]},
+            {"required": ["equals-ci"]},
+            {"required": ["is-null"]},
+            {"required": ["is"]},
+            {"required": ["equals-set"]},
+            {"required": ["contains-set"]},
+            {"required": ["count-equals"]},
+            {"required": ["set-of"]},
+            {"required": ["judge"]}
+          ],
+          "$comment": "Default-view amendment 2026-07-27: an explicit in: is no longer structurally required beside path: — the subject may resolve through the path-conditional default; resolvability is semantic, manifest-carried."
+        },
+        "equals-set": {"$ref": "#/$defs/setFormAddressing"},
+        "contains-set": {"$ref": "#/$defs/setFormAddressing"},
+        "count-equals": {"$ref": "#/$defs/setFormAddressing"},
+        "set-of": {"$ref": "#/$defs/setFormAddressing"},
+        "rubric": {
+          "required": ["judge"],
+          "$comment": "Part I, judged postconditions (amendment 2026-12-02): rubric: is an operand of judge: and is refused without it."
+        }
+      },
+      "$comment": "Part I, input-specific postconditions (clarified 2026-07-25): the full form vocabulary except parses: — parseability is a property of the response under a view, not of one input; declare it once as a criterion-level form. optional: marks a per-input check relaxable exactly as a global one (partial credit, 2026-07-27)."
+    },
+    "inputEntry": {
+      "oneOf": [
+        {"$ref": "#/$defs/inputValue"},
+        {
+          "type": "object",
+          "required": ["input", "expected"],
+          "additionalProperties": false,
+          "properties": {
+            "input": {"$ref": "#/$defs/inputValue"},
+            "expected": {
+              "oneOf": [
+                {"$ref": "#/$defs/expectedEntry"},
+                {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/expectedEntry"}}
+              ],
+              "$comment": "Part I, input-specific postconditions: a single form (sugar) or a list of postcondition entries. Legal only with exactly one criteria entry — semantic, manifest-carried."
+            }
+          },
+          "$comment": "Part I, input-specific postconditions: an {input, expected} entry carrying input-specific expectations."
+        },
+        {
+          "type": "object",
+          "required": ["input", "response"],
+          "additionalProperties": false,
+          "properties": {
+            "input": {"type": "string"},
+            "response": {"type": "string"},
+            "rubric": {"type": "string"},
+            "expected": {
+              "oneOf": [
+                {"$ref": "#/$defs/expectedEntry"},
+                {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/expectedEntry"}}
+              ]
+            }
+          },
+          "$comment": "Part I, input values (amendment 2026-12-06): a judged exchange, the input of a judge under test. It names what a judge is sent: the input, the response and an optional rubric, each a string. response: marks the entry. Legal only when the contract's service: is a judge, and then the only legal shape — semantic, manifest-carried."
+        }
+      ]
+    },
+    "latency": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "p50": {"type": "integer", "minimum": 1},
+        "p90": {"type": "integer", "minimum": 1},
+        "p95": {"type": "integer", "minimum": 1},
+        "p99": {"type": "integer", "minimum": 1},
+        "empirical": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"enum": ["p50", "p90", "p95", "p99"]}
+        },
+        "confidence": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 1,
+          "$comment": "Part III, latency seam (clarified 2026-07-25): legal on either shape — the derivation confidence for empirical bounds, recorded provenance for explicit ceilings."
+        },
+        "threshold-origin": {"enum": ["sla", "slo", "policy"]},
+        "contract-ref": {"type": "string", "minLength": 1}
+      },
+      "oneOf": [
+        {"required": ["empirical"]},
+        {
+          "anyOf": [
+            {"required": ["p50"]},
+            {"required": ["p90"]},
+            {"required": ["p95"]},
+            {"required": ["p99"]}
+          ]
+        }
+      ],
+      "$comment": "Part III, latency (amendment 2026-07-09): two mutually exclusive shapes — explicit per-percentile millisecond ceilings (positive integers; the non-decreasing constraint is semantic, manifest-carried) or empirical: percentiles with baseline-derived bounds. Judged on test runs only."
+    }
+  }
+}

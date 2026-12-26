@@ -1,0 +1,8 @@
+# REFUSED (semantic): no stock instruction of this name and version is
+# shipped (§II.3, judge amendment 2026-12-02). Structurally well-formed.
+format: mavai-services/1
+services:
+  unrelated:
+    type: language-model-judge
+    configuration:
+      system-prompt: { stock: judge/unrelated@1 }

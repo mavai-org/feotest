@@ -1,0 +1,17 @@
+# Declared retry (§II.3, adopted 2026-11-29): the reader-level retry key
+# inside configuration:, on a language-model service. attempts counts the
+# tries in all, the first included; delay-ms is optional. For a service
+# under test retry is a covariate, so an exploration entry may vary it:
+# the two policies here are two grid points.
+format: mavai-services/1
+services:
+  support-agent:
+    type: language-model
+    configuration:
+      system-prompt: "You are a helpful support agent."
+      retry:
+        attempts: 3
+        delay-ms: 250
+    explorations:
+      - retry:
+          attempts: 1
