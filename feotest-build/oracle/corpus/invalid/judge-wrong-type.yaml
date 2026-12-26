@@ -1,0 +1,7 @@
+# REFUSED (semantic): judge: names a declared service that is not of
+# type language-model-judge (Part I, judged postconditions, 2026-12-02).
+format: mavai-contract/1
+contract: c
+service: advice-agent
+criteria: [{ threshold: 0.9, judge: guarded-assistant }]
+inputs: ["Can children take aspirin?"]

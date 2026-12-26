@@ -1,0 +1,13 @@
+# REFUSED: an id is letters, digits, dots, underscores, or hyphens — it
+# names the artefact file (Part I, optimizations).
+format: mavai-services/1
+services:
+  basket-builder:
+    type: language-model
+    configuration:
+      system-prompt: "You build baskets."
+    optimizations:
+      - id: "has spaces"
+        stepper: linear-sweep
+        stepper-config: { key: temperature, step: 0.1, stop: 1.0 }
+        max-iterations: 5

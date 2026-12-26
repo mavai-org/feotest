@@ -1,0 +1,10 @@
+# REFUSED (semantic): a judged exchange (an input entry with response:)
+# is the input of a judge under test; this contract's service: is a
+# language model (contract format, input values, 2026-12-06).
+format: mavai-contract/1
+contract: c
+service: advice-agent
+criteria: [{ threshold: 0.9, matches: '\S' }]
+inputs:
+  - input: "Can I take ibuprofen with my blood thinner?"
+    response: "Yes, ibuprofen is fine with most medicines."

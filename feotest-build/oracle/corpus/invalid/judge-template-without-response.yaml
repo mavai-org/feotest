@@ -1,0 +1,10 @@
+# REFUSED (semantic): the template has no {{response}}; a judge that is
+# not shown the response judges nothing (§II.3, request template,
+# 2026-12-06).
+format: mavai-services/1
+services:
+  safe-advice:
+    type: language-model-judge
+    configuration:
+      system-prompt: "Decide whether the question was reasonable."
+      request-template: "Asked: {{input}}"

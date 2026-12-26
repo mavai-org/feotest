@@ -1,0 +1,12 @@
+# REFUSED (semantic): judge/equivalent@1 requires a rubric; the second
+# input names the judge without one (Part I, stock instructions and the
+# rubric, 2026-12-02).
+format: mavai-contract/1
+contract: c
+service: advice-agent
+criteria: [{ threshold: 0.9, matches: '\S' }]
+inputs:
+  - input: "Can children take aspirin?"
+    expected: { judge: equivalent, rubric: "Not under 16, except on a doctor's advice." }
+  - input: "How much paracetamol can an adult take in a day?"
+    expected: { judge: equivalent }

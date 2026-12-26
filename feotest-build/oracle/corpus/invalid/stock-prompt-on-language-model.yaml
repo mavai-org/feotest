@@ -1,0 +1,9 @@
+# REFUSED: the {stock:} form of system-prompt belongs to the
+# language-model-judge type; a language-model service takes an inline
+# string or {file:} (§II.3, judge amendment 2026-12-02).
+format: mavai-services/1
+services:
+  advice-agent:
+    type: language-model
+    configuration:
+      system-prompt: { stock: judge/equivalent@1 }

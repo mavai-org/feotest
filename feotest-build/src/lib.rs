@@ -1,13 +1,31 @@
 //! Compile a contract and services declaration from a consumer's Cargo build script.
 mod analysis;
+mod bindings;
+pub use bindings::{Binding, Scalar};
+mod grammar;
+mod resources;
+mod semantics;
+mod symbols;
 mod syntax;
 
-use serde::de::DeserializeOwned;
+use serde_json::Value;
 use std::{env, fs, path::Path};
 
-fn read<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
+fn read(path: &Path, document: grammar::Document) -> Result<Value, String> {
     let source = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    syntax::parse(&source).map_err(|e| format!("{}: {e}", path.display()))
+    let mut value: serde_yaml::Value =
+        serde_yaml::from_str(&source).map_err(|e| format!("{}: {e}", path.display()))?;
+    let data = serde_json::to_value(&value).map_err(|e| format!("{}: {e}", path.display()))?;
+    document
+        .validate(&data)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    resources::resolve(
+        path,
+        &mut value,
+        matches!(document, grammar::Document::Contract),
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::to_value(value).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Compile a text contract with one normative substring check and a single local service.
@@ -26,13 +44,46 @@ pub fn compile(
     services_path: impl AsRef<Path>,
     binding: (&str, &str),
 ) -> Result<(), String> {
+    compile_with_bindings(
+        contract_path,
+        services_path,
+        &[Binding::bare(binding.0, binding.1)],
+    )
+}
+
+/// Compile the two files with the given local type registrations.
+///
+/// # Errors
+///
+/// Returns a build diagnostic for invalid sources or registrations and I/O failures.
+pub fn compile_with_bindings(
+    contract_path: impl AsRef<Path>,
+    services_path: impl AsRef<Path>,
+    bindings: &[Binding<'_>],
+) -> Result<(), String> {
     let contract_path = contract_path.as_ref();
     let services_path = services_path.as_ref();
     for path in [contract_path, services_path] {
-        println!("cargo:rerun-if-changed={}", path.display());
+        resources::watch(path)?;
     }
-    let program = analysis::check(read(contract_path)?, read(services_path)?, binding)
-        .map_err(|error| error.render(contract_path, services_path))?;
+    let services = read(services_path, grammar::Document::Services)?;
+    let contract = read(contract_path, grammar::Document::Contract)?;
+    let mut symbols = symbols::Symbols::default();
+    for b in bindings {
+        symbols.register("type", b.name);
+    }
+    semantics::services(&services, &symbols)
+        .map_err(|e| format!("{}: {e}", services_path.display()))?;
+    semantics::contract(&contract, Some(&services), &symbols)
+        .map_err(|e| format!("{}: {e}", contract_path.display()))?;
+    let program = analysis::check(
+        serde_json::from_value(contract)
+            .map_err(|e| format!("{}: {e}", contract_path.display()))?,
+        serde_json::from_value(services)
+            .map_err(|e| format!("{}: {e}", services_path.display()))?,
+        bindings,
+    )
+    .map_err(|error| error.render(contract_path, services_path))?;
     let out = env::var_os("OUT_DIR").ok_or("Cargo build script requires OUT_DIR")?;
     let file = Path::new(&out).join("feotest_contract.rs");
     fs::write(&file, prettyplease::unparse(&program.rust()))

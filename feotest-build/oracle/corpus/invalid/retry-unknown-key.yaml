@@ -1,0 +1,11 @@
+# REFUSED: retry: holds attempts and delay-ms and nothing else; backoff
+# is not part of the format (§II.3, 2026-11-29).
+format: mavai-services/1
+services:
+  support-agent:
+    type: language-model
+    configuration:
+      system-prompt: "You are a helpful support agent."
+      retry:
+        attempts: 3
+        backoff: exponential

@@ -1,5 +1,5 @@
 //! Source syntax for the supported contract and services declarations.
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_yaml::Value;
 
 #[derive(Deserialize)]
@@ -39,9 +39,12 @@ pub struct Definition {
     #[serde(rename = "type")]
     pub kind: String,
     pub configuration: Value,
+    #[serde(default)]
+    pub explorations: Vec<serde_yaml::Mapping>,
 }
 
-pub fn parse<T: DeserializeOwned>(source: &str) -> Result<T, serde_yaml::Error> {
+#[cfg(test)]
+pub fn parse<T: serde::de::DeserializeOwned>(source: &str) -> Result<T, serde_yaml::Error> {
     // Resolve YAML scalars before checking the source grammar. In particular,
     // a numeric or boolean scalar cannot silently become a string literal.
     serde_yaml::from_value(serde_yaml::from_str(source)?)

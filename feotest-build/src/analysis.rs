@@ -3,19 +3,14 @@ mod rust;
 
 use std::path::Path;
 
+use super::bindings::{Binding, Registry, Resolved};
 use super::syntax::{Contract, Criterion, Services};
 
 pub struct TextContract {
     id: String,
     inputs: Vec<String>,
-    service: ResolvedService,
+    service: Resolved,
     check: Contains,
-}
-
-struct ResolvedService {
-    name: String,
-    kind: String,
-    invoker: syn::Path,
 }
 
 struct Contains {
@@ -49,7 +44,7 @@ impl Diagnostic {
 pub fn check(
     declaration: Contract,
     definitions: Services,
-    binding: (&str, &str),
+    bindings: &[Binding<'_>],
 ) -> Result<TextContract, Diagnostic> {
     if declaration.format != "mavai-contract/1" {
         return Err(Diagnostic::Contract(
@@ -71,7 +66,7 @@ pub fn check(
         id: declaration.id,
         inputs: declaration.inputs,
         check: Contains::check(criterion)?,
-        service: resolve_service(definitions, &declaration.service, binding)?,
+        service: resolve_service(definitions, &declaration.service, bindings)?,
     })
 }
 
@@ -98,46 +93,62 @@ impl Contains {
 fn resolve_service(
     definitions: Services,
     name: &str,
-    binding: (&str, &str),
-) -> Result<ResolvedService, Diagnostic> {
+    bindings: &[Binding<'_>],
+) -> Result<Resolved, Diagnostic> {
     if definitions.format != "mavai-services/1" {
         return Err(Diagnostic::Services(
             "format must be mavai-services/1".into(),
         ));
     }
-    let mut services = definitions.services;
-    if services.len() != 1 {
-        return Err(Diagnostic::Services(
-            "services must contain exactly one local service for this compiler version".into(),
-        ));
+    let registry = Registry::new(bindings).map_err(Diagnostic::Registration)?;
+    let mut selected = None;
+    for (service_name, definition) in definitions.services {
+        let resolved = registry
+            .resolve(&service_name, &definition.kind, &definition.configuration)
+            .map_err(Diagnostic::Services)?;
+        if !definition.explorations.is_empty() {
+            let baseline = definition
+                .configuration
+                .as_mapping()
+                .expect("registry checked the configuration");
+            let mut points = vec![baseline.clone()];
+            for delta in &definition.explorations {
+                let mut point = baseline.clone();
+                for (key, value) in delta {
+                    if key.as_str() != Some("configurationName") {
+                        point.insert(key.clone(), value.clone());
+                    }
+                }
+                registry
+                    .resolve(
+                        &service_name,
+                        &definition.kind,
+                        &serde_yaml::Value::Mapping(point.clone()),
+                    )
+                    .map_err(Diagnostic::Services)?;
+                if points.contains(&point) {
+                    return Err(Diagnostic::Services(format!(
+                        "services.{service_name}.explorations: duplicate configuration point"
+                    )));
+                }
+                points.push(point);
+            }
+        }
+        if service_name == name {
+            selected = Some(resolved);
+        }
     }
-    let definition = services
-        .remove(name)
-        .ok_or_else(|| Diagnostic::MissingService(name.into()))?;
-    let kind = definition.kind;
-    if kind.is_empty()
-        || matches!(kind.as_str(), "language-model" | "language-model-judge")
-        || kind != binding.0
-    {
-        return Err(Diagnostic::Services(format!(
-            "services.{name}.type {kind:?} requires a supported local registration"
-        )));
+    if let Some(resolved) = selected {
+        return Ok(resolved);
     }
-    if !definition
-        .configuration
-        .as_mapping()
-        .is_some_and(serde_yaml::Mapping::is_empty)
-    {
-        return Err(Diagnostic::Services(format!(
-            "services.{name}.configuration must be an empty mapping for this local binding"
-        )));
+    if registry.bare(name) {
+        return registry
+            .resolve(
+                name,
+                name,
+                &serde_yaml::Value::Mapping(serde_yaml::Mapping::new()),
+            )
+            .map_err(Diagnostic::Services);
     }
-    let invoker = syn::parse_str(binding.1).map_err(|e| {
-        Diagnostic::Registration(format!("invalid Rust binding path {:?}: {e}", binding.1))
-    })?;
-    Ok(ResolvedService {
-        name: name.into(),
-        kind,
-        invoker,
-    })
+    Err(Diagnostic::MissingService(name.into()))
 }

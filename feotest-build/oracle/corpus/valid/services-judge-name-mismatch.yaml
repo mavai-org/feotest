@@ -1,0 +1,10 @@
+# A judge service whose name matches one stock instruction while its
+# system-prompt resolves to another (§II.3, judge amendment 2026-12-02):
+# the family reserves stock identifiers, never service names, so this
+# loads. A reader warns; the warning is informational, not a refusal.
+format: mavai-services/1
+services:
+  equivalent:
+    type: language-model-judge
+    configuration:
+      system-prompt: { stock: judge/refused@1 }

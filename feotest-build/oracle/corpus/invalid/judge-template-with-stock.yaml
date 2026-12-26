@@ -1,0 +1,10 @@
+# REFUSED: request-template: beside a stock system prompt; each stock
+# text is written against the default layout (§II.3, request template,
+# 2026-12-06).
+format: mavai-services/1
+services:
+  safe-advice:
+    type: language-model-judge
+    configuration:
+      system-prompt: { stock: judge/answers-the-question@1 }
+      request-template: "{{input}} {{response}}"

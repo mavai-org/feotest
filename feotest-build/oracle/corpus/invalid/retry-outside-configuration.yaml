@@ -1,0 +1,10 @@
+# REFUSED: retry: is a reader-level key inside configuration:, as
+# pacing is; beside configuration: it is refused (§II.3, 2026-11-29).
+format: mavai-services/1
+services:
+  support-agent:
+    type: language-model
+    configuration:
+      system-prompt: "You are a helpful support agent."
+    retry:
+      attempts: 3

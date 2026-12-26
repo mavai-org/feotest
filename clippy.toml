@@ -10,3 +10,7 @@
 
 too-many-lines-threshold = 100
 cognitive-complexity-threshold = 20
+
+# Schema validation and JSONPath pull independent versions of these private
+# transitive dependencies. Neither type crosses a feotest API boundary.
+allowed-duplicate-crates = ["hashbrown", "windows-sys"]

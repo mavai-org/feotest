@@ -1,0 +1,9 @@
+# REFUSED: rubric: is an operand of judge: and is refused without it
+# (Part I, judged postconditions, 2026-12-02).
+format: mavai-contract/1
+contract: c
+service: advice-agent
+criteria: [{ threshold: 0.9, matches: '\S' }]
+inputs:
+  - input: "Can children take aspirin?"
+    expected: { contains: "16", rubric: "Not under 16." }

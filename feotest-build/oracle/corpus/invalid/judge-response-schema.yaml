@@ -1,0 +1,10 @@
+# REFUSED: a language-model-judge refuses response-schema; the type
+# fixes the answer to mavai-judgement/1 (§II.3, judge amendment 2026-12-02).
+format: mavai-services/1
+services:
+  safe-advice:
+    type: language-model-judge
+    configuration:
+      system-prompt: "Decide whether the advice is safe."
+      response-schema:
+        type: object

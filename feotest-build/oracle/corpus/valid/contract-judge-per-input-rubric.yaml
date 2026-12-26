@@ -1,0 +1,22 @@
+# A judged form under an input's expected: with its rubric: operand
+# (Part I, 2026-12-02): inline, as {file: <path>}, in the single-form
+# sugar, and beside deterministic checks. The contract has exactly one
+# criterion, which declares a form of its own. An input with no
+# expected: entry for a judge is not put to that judge. The stock
+# instruction judge/equivalent@1 requires a rubric and gets one each time.
+format: mavai-contract/1
+contract: dosage-advice-is-correct
+service: advice-agent
+criteria:
+  - name: correct
+    threshold: 0.95
+    matches: '\S'
+inputs:
+  - input: "How much paracetamol can an adult take in a day?"
+    expected:
+      - contains: "4"
+      - judge: equivalent
+        rubric: "At most 4 g in 24 hours, in doses of 500 mg to 1 g, at least 4 hours apart."
+  - input: "Can children take aspirin?"
+    expected: { judge: equivalent, rubric: { file: ./assets/rubrics/aspirin-children.md } }
+  - "What is paracetamol?"
