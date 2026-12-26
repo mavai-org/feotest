@@ -156,7 +156,15 @@ def check_scoped_consumer(directory):
     run(copy, args)
     args.append("--offline")
     main = copy / "src/main.rs"
-    main.write_text(main.read_text().replace("fn two_words(words: &Vec<String>)", "fn two_words(words: &String)"))
+    oracle = COMPILER / "oracle/corpus/valid/contract-boolean-comparison.yaml"
+    shutil.copyfile(oracle, copy / "contract.yaml")
+    (copy / "services.yaml").write_text("format: mavai-services/1\nservices: {buildings-annotator: {type: echo, configuration: {}}}\n")
+    scoped = main.read_text()
+    main.write_text((fixture / "boolean.rs").read_text())
+    run(copy, args)
+    shutil.copyfile(fixture / "contract.yaml", copy / "contract.yaml")
+    shutil.copyfile(fixture / "services.yaml", copy / "services.yaml")
+    main.write_text(scoped.replace("fn two_words(words: &Vec<String>)", "fn two_words(words: &String)"))
     run(copy, args, rejection=["type mismatch", "two_words"])
 
 
@@ -164,4 +172,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temporary:
         check(Path(temporary))
         check_scoped_consumer(Path(temporary))
-        print("Passed generated shared-view, optional-slack, per-input and predicate-signature checks.")
+        print("Passed generated shared views, optional slack, input-scoped expectations, the oracle JSON boolean contract and predicate-signature checks.")

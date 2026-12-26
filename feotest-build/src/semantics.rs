@@ -197,6 +197,17 @@ fn set_claim(set: &Value) -> Result {
     Ok(())
 }
 
+/// A path with no explicit view uses a unique parses anchor, then the sole declared view.
+pub fn default_view<'a>(criterion: &'a Value, sole_view: Option<&'a str>) -> Option<&'a str> {
+    let mut anchors = std::iter::once(criterion)
+        .chain(entries(&criterion["postconditions"]))
+        .filter_map(|form| form["parses"].as_str());
+    match (anchors.next(), anchors.next()) {
+        (Some(view), None) => Some(view),
+        _ => sole_view,
+    }
+}
+
 fn subject(form: &Value, views: &BTreeMap<&str, &str>, default: Option<&str>) -> Result {
     if let Some(parse) = form["parses"].as_str() {
         if !views.contains_key(parse) {
@@ -270,11 +281,7 @@ pub fn contract(data: &Value, paired: Option<&Value>, symbols: &Symbols<'_>) -> 
     let mut expected_default = only;
     for criterion in entries(criteria) {
         let checks = || std::iter::once(criterion).chain(entries(&criterion["postconditions"]));
-        let mut anchors = checks().filter_map(|f| f["parses"].as_str());
-        let default = match (anchors.next(), anchors.next()) {
-            (Some(view), None) => Some(view),
-            _ => only,
-        };
+        let default = default_view(criterion, only);
         expected_default = default;
         for check in checks() {
             symbols.check(check)?;

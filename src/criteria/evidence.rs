@@ -25,7 +25,7 @@ pub struct Evidence {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Counts {
+pub struct Counts {
     pub passed: u32,
     pub failed: u32,
     pub skipped: u32,
@@ -37,7 +37,7 @@ pub(crate) struct Counts {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Standings {
+pub struct Standings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub optional_slack: Option<String>,
     pub rows: Vec<Standing>,
@@ -45,7 +45,7 @@ pub(crate) struct Standings {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Standing {
+pub struct Standing {
     #[serde(skip)]
     pub input_origin: bool,
     pub input_index: u32,

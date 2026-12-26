@@ -8,7 +8,7 @@ fn main() -> Result<(), String> {
 }
 ```
 
-The invoker in your crate takes `&str` and `&mut feotest::controls::Cost` and returns `Result<String, feotest::model::InvokeError>`. The compiler supports one service of the registered type with an empty configuration, text inputs and one normative raw-text `contains` criterion. Cargo tracks edits to either file. Include the generated module and use its contract and inputs with the normal feotest runner.
+The invoker in your crate takes `&str` and `&mut feotest::controls::Cost` and returns `Result<String, feotest::model::InvokeError>`. This example uses a service with empty configuration, text inputs and one normative raw-text `contains` criterion. Cargo tracks edits to either file. Include the generated module and use its contract and inputs with the normal feotest runner.
 
 ```rust
 mod generated {
@@ -26,7 +26,7 @@ The [consumer](tests/consumer) includes the declarations, typed binding and a ha
 
 ## Compilation model
 
-The compiler translates two declarations together. The services document is the environment in which a contract's service reference is resolved. The build script supplies a second environment, mapping a local service type to a path in the consumer crate. This release admits one definition and one registration.
+The compiler translates two declarations together. The services document is the environment in which a contract's service reference is resolved. The build script supplies a second environment, mapping a local service type to a path in the consumer crate. The shorthand above supplies one registration. Build scripts can register additional local factories, transformations and predicates with `compile_with_bindings`.
 
 | Pass | Input → output | Invariant on success |
 |---|---|---|
@@ -60,3 +60,7 @@ The downstream check compares generated and hand-written verdict records. A seco
 Fix an accepted contract, the resolved host binding `f`, and the ordered inputs `x₁ … xₙ`. For each input `xᵢ` the source semantics call `f(xᵢ, cost)`. On delivery of `yᵢ`, the criterion records whether `yᵢ.contains(needle)`. On an invocation error it propagates the error to feotest. The threshold is metadata on the population of trials; it does not participate in the substring comparison.
 
 Each lowering rule has a corresponding obligation. Input literals must survive the round trip in order, including duplicates. The service invocation must call the selected binding once, pass through the same cost account and return its result. The criterion must install the declared rate and perform the stated comparison on the raw reply. Under those conditions a native run given the same sequence of samples and service results receives the same trial outcomes. Timing and other environmental observations are outside that equivalence.
+
+### Stock JSON views
+
+With the matching feotest runtime, enable its `declarative-json` feature to use `transforms: {doc: json}`. The compiler validates each JSONPath during the build. The generated criteria parse the response on first use and reuse that view for the sample. A JSON boolean check such as `{in: doc, path: "$.items[*].available", is: true}` requires every selected value to be the boolean true. An empty selection fails this check. The `is-null` form accepts null or absence. String forms project scalar JSON values to text, except that `not-equals` requires a string. The consumer suite runs the oracle's boolean-comparison contract through this interface.

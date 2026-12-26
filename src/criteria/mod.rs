@@ -41,6 +41,8 @@ mod checks;
 mod counts;
 mod criterion;
 pub(crate) mod evidence;
+#[cfg(feature = "declarative-json")]
+pub mod json;
 mod judged;
 mod policy;
 mod result;
