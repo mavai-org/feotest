@@ -17,7 +17,8 @@ pub enum CheckState {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Evidence {
-    checks: BTreeMap<(u32, String), Counts>,
+    slack: Option<super::OptionalSlack>,
+    checks: BTreeMap<(u32, super::policy::Identity), Counts>,
     failures: BTreeMap<(u32, String, String, Option<String>), u32>,
     undecided: BTreeMap<String, u32>,
 }
@@ -51,11 +52,13 @@ impl Evidence {
     pub const fn new() -> Self {
         Self {
             checks: BTreeMap::new(),
+            slack: None,
             failures: BTreeMap::new(),
             undecided: BTreeMap::new(),
         }
     }
     pub fn record(&mut self, result: &CriterionSampleResult, index: u32) {
+        self.slack = result.slack;
         for (name, state) in &result.check_states {
             self.checks
                 .entry((index, name.clone()))
@@ -71,7 +74,7 @@ impl Evidence {
                 JudgeCheckOutcome::Judged(Judgement::CannotJudge { .. }) => CheckState::CannotJudge,
             };
             self.checks
-                .entry((index, judge.judge().into()))
+                .entry((index, judge.judge().to_owned().into()))
                 .or_default()
                 .record(state);
         }
@@ -153,15 +156,22 @@ impl Evidence {
                         + counts.cannot_judge
                         + counts.judge_undelivered;
                     row["inputIndex"] = json!(index);
-                    row["check"] = json!(crate::spec::keys::bounded_identity(name));
-                    row["optional"] = json!(false);
+                    row["check"] = json!(crate::spec::keys::bounded_identity(&name.name));
+                    row["optional"] = json!(name.optional);
+                    if let Some(origin) = &name.origin {
+                        row["origin"] = json!(origin);
+                    }
                     row["observedFraction"] = json!(f64::from(counts.passed) / f64::from(total));
                     row
                 })
                 .collect();
+            let mut standings = json!({"rows":rows});
+            if let Some(slack) = self.slack {
+                standings["optionalSlack"] = json!(slack.to_string());
+            }
             fields.insert(
                 "standings".into(),
-                serde_yaml::to_value(json!({"rows":rows})).expect("standings encode"),
+                serde_yaml::to_value(standings).expect("standings encode"),
             );
         }
         fields

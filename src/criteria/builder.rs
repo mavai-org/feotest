@@ -14,10 +14,13 @@
 //! and Rust enforces that ordering at compile time. Postcondition order among
 //! themselves is preserved; everything else is set by independent calls.
 
+use super::{CheckPolicy, OptionalSlack, policy::Identity};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::criteria::checks::{Check, Tally, require_rubric_use, run_checks, skip_judges};
+use crate::criteria::checks::{
+    Applicable, Check, Tally, require_rubric_use, run_checks, skip_judges,
+};
 use crate::criteria::criterion::{Criterion, CriterionTarget, Evaluate, Parts};
 use crate::criteria::judged::{InputCheck, JudgedPart, Judging};
 use crate::criteria::result::CriterionSampleResult;
@@ -131,6 +134,7 @@ pub struct Constrained;
 /// criterion (a compile error, not a runtime check).
 // mavai-ref: JVI-BD4F1AB — do not remove (resolves in mavai-orchestrator)
 pub struct CriterionBuild<O, S = Open> {
+    slack: Option<OptionalSlack>,
     target: CriterionTarget,
     name: Option<String>,
     confidence: Option<f64>,
@@ -145,6 +149,7 @@ impl<O: 'static> CriterionBuild<O, Open> {
             name: None,
             confidence: None,
             postconditions: Vec::new(),
+            slack: None,
             _state: PhantomData,
         }
     }
@@ -223,6 +228,45 @@ impl<O: 'static, S> CriterionBuild<O, S> {
         self
     }
 
+    /// Set the allowance for optional deterministic checks on each input.
+    #[must_use]
+    pub const fn optional_slack(mut self, slack: OptionalSlack) -> Self {
+        self.slack = Some(slack);
+        self
+    }
+
+    /// Add a deterministic check with its declaration identity and input scope.
+    #[must_use]
+    pub fn satisfies_scoped(
+        self,
+        name: impl Into<String>,
+        policy: CheckPolicy,
+        check: impl Fn(&O) -> Outcome + Send + Sync + 'static,
+    ) -> CriterionBuild<O, Constrained> {
+        self.constrained(Check::Scoped {
+            name: name.into(),
+            policy,
+            check: Box::new(check),
+        })
+    }
+
+    /// Check a shared transformation. Its first result, including a failure,
+    /// is reused by every criterion evaluating this response.
+    #[must_use]
+    pub fn satisfies_view<V: 'static>(
+        self,
+        name: impl Into<String>,
+        policy: CheckPolicy,
+        view: super::SharedView<O, V>,
+        predicate: impl Fn(&V) -> Outcome + Send + Sync + 'static,
+    ) -> CriterionBuild<O, Constrained> {
+        self.constrained(Check::View {
+            name: name.into(),
+            policy,
+            check: super::view::check(view, predicate),
+        })
+    }
+
     /// Adds a named postcondition judging the output `O`.
     ///
     /// The first `satisfies` moves the builder into the [`Constrained`] state,
@@ -284,6 +328,7 @@ impl<O: 'static, S> CriterionBuild<O, S> {
         let mut postconditions = self.postconditions;
         postconditions.push(check);
         CriterionBuild {
+            slack: self.slack,
             target: self.target,
             name: self.name,
             confidence: self.confidence,
@@ -305,6 +350,7 @@ impl<O: 'static, S> CriterionBuild<O, S> {
         transform: impl Fn(&O) -> Result<T, ContractViolation> + Send + Sync + 'static,
     ) -> TransformingBuild<O, T> {
         TransformingBuild {
+            slack: self.slack,
             target: self.target,
             name: self.name,
             confidence: self.confidence,
@@ -328,13 +374,14 @@ impl<O: 'static, S> CriterionBuild<O, S> {
         let checks = self.postconditions;
         let report_name = name.clone();
         let evaluate: Evaluate<O> = Box::new(move |output, _expected, reach| {
-            let mut tally = Tally::default();
+            let checks = Applicable::new(&checks, reach.input);
+            let mut tally = Tally::new(self.slack, checks.optional_count());
             run_checks(&report_name, &checks, output, reach, &mut tally)?;
             Ok(tally.into_result(&report_name))
         });
         Criterion::new(
             self.target,
-            described.into_parts(name, self.confidence, evaluate),
+            described.into_parts(name, self.confidence, self.slack, evaluate),
         )
     }
 }
@@ -342,6 +389,7 @@ impl<O: 'static, S> CriterionBuild<O, S> {
 /// Builder for a criterion that transforms the output into `T` before judging.
 /// Reached via [`CriterionBuild::transforming`].
 pub struct TransformingBuild<O, T> {
+    slack: Option<OptionalSlack>,
     target: CriterionTarget,
     name: Option<String>,
     confidence: Option<f64>,
@@ -399,8 +447,22 @@ impl<O: 'static, T: 'static> TransformingBuild<O, T> {
         self
     }
 
-    /// Asks `judge` about the whole transformed value, which is text. See
-    /// [`CriterionBuild::judged_by`].
+    /// Check the transformed value using an explicit identity and input scope.
+    #[must_use]
+    pub fn satisfies_scoped(
+        mut self,
+        name: impl Into<String>,
+        policy: CheckPolicy,
+        check: impl Fn(&T) -> Outcome + Send + Sync + 'static,
+    ) -> Self {
+        self.postconditions.push(Check::Scoped {
+            name: name.into(),
+            policy,
+            check: Box::new(check),
+        });
+        self
+    }
+    /// Asks the judge about the whole transformed value. See [`CriterionBuild::judged_by`].
     #[must_use]
     pub fn judged_by(self, judge: Arc<dyn Judge>) -> Self
     where
@@ -438,7 +500,12 @@ impl<O: 'static, T: 'static> TransformingBuild<O, T> {
         let report_name = name.clone();
 
         let evaluate: Evaluate<O> = Box::new(move |output, _expected, reach| {
-            let mut tally = Tally::default();
+            let pre_checks = Applicable::new(&pre_checks, reach.input);
+            let post_checks = Applicable::new(&post_checks, reach.input);
+            let mut tally = Tally::new(
+                self.slack,
+                pre_checks.optional_count() + post_checks.optional_count(),
+            );
             run_checks(&report_name, &pre_checks, output, reach, &mut tally)?;
             match transform(output) {
                 Err(violation) => {
@@ -452,7 +519,7 @@ impl<O: 'static, T: 'static> TransformingBuild<O, T> {
         });
         Criterion::new(
             self.target,
-            described.into_parts(name, self.confidence, evaluate),
+            described.into_parts(name, self.confidence, self.slack, evaluate),
         )
     }
 }
@@ -523,6 +590,11 @@ impl<O: 'static> MatchingBuild<O> {
         let parts = Parts {
             name,
             confidence: self.confidence,
+            deterministic: post_names
+                .iter()
+                .map(|n: &String| (n.clone().into(), CheckPolicy::default()))
+                .collect(),
+            slack: None,
             postconditions: post_names,
             judges: Vec::new(),
             reads_input: false,
@@ -536,6 +608,7 @@ impl<O: 'static> MatchingBuild<O> {
 /// whether any reads the input.
 #[derive(Default)]
 struct Described {
+    deterministic: Vec<(Identity, CheckPolicy)>,
     names: Vec<String>,
     judges: Vec<Arc<dyn Judge>>,
     reads_input: bool,
@@ -551,6 +624,11 @@ impl Described {
     fn extend<V>(&mut self, checks: &[Check<V>]) {
         for check in checks {
             self.names.push(check.name());
+            if check.judge().is_none() {
+                let policy = check.policy();
+                self.deterministic
+                    .push((policy.identity(check.name()), policy));
+            }
             self.judges.extend(check.judge().cloned());
             self.reads_input |= check.reads_input();
         }
@@ -560,12 +638,15 @@ impl Described {
         self,
         name: String,
         confidence: Option<f64>,
+        slack: Option<OptionalSlack>,
         evaluate: Evaluate<O>,
     ) -> Parts<O> {
         Parts {
             name,
             confidence,
             postconditions: self.names,
+            deterministic: self.deterministic,
+            slack,
             judges: self.judges,
             reads_input: self.reads_input,
             evaluate,
