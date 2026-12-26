@@ -41,7 +41,7 @@ struct Services {
 struct Definition {
     #[serde(rename = "type")]
     kind: String,
-    configuration: serde_yaml::Mapping,
+    configuration: Value,
 }
 
 fn read<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
@@ -121,7 +121,7 @@ impl Services {
                 definition.kind
             ));
         }
-        if !definition.configuration.is_empty() {
+        if !matches!(&definition.configuration, Value::Mapping(fields) if fields.is_empty()) {
             return Err(format!(
                 "services.{name}.configuration must be an empty mapping for this local binding"
             ));
@@ -267,6 +267,8 @@ services:
             ("local-echo", "language-model-judge"),
             ("type: local-echo", "type: ''"),
             ("{}", "{tone: quiet}"),
+            ("{}", "null"),
+            ("{}", "[]"),
             ("{}", "{}\n  another: {type: echo, configuration: {}}"),
         ] {
             let source = SERVICES.replace(old, new);
