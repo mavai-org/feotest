@@ -1,7 +1,7 @@
 //! Compile a contract and services declaration from a consumer's Cargo build script.
 mod analysis;
 mod bindings;
-pub use bindings::{Binding, Scalar};
+pub use bindings::{Binding, DefaultValue, Inputs, Scalar};
 mod grammar;
 mod resources;
 mod semantics;
@@ -11,7 +11,7 @@ mod syntax;
 use serde_json::Value;
 use std::{env, fs, path::Path};
 
-fn read(path: &Path, document: grammar::Document) -> Result<Value, String> {
+fn load(path: &Path, document: grammar::Document) -> Result<serde_yaml::Value, String> {
     let source = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut value: serde_yaml::Value =
         serde_yaml::from_str(&source).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -25,7 +25,11 @@ fn read(path: &Path, document: grammar::Document) -> Result<Value, String> {
         matches!(document, grammar::Document::Contract),
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;
-    serde_json::to_value(value).map_err(|e| format!("{}: {e}", path.display()))
+    Ok(value)
+}
+
+fn read(path: &Path, document: grammar::Document) -> Result<Value, String> {
+    serde_json::to_value(load(path, document)?).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Compile a text contract with one normative substring check and a single local service.
@@ -66,7 +70,8 @@ pub fn compile_with_bindings(
     for path in [contract_path, services_path] {
         resources::watch(path)?;
     }
-    let services = read(services_path, grammar::Document::Services)?;
+    let authored_services = load(services_path, grammar::Document::Services)?;
+    let services = serde_json::to_value(&authored_services).map_err(|e| e.to_string())?;
     let contract = read(contract_path, grammar::Document::Contract)?;
     let mut symbols = symbols::Symbols::default();
     for b in bindings {
@@ -87,7 +92,7 @@ pub fn compile_with_bindings(
     let program = analysis::check(
         serde_json::from_value(contract)
             .map_err(|e| format!("{}: {e}", contract_path.display()))?,
-        serde_json::from_value(services)
+        serde_yaml::from_value(authored_services)
             .map_err(|e| format!("{}: {e}", services_path.display()))?,
         bindings,
     )

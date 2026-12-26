@@ -43,6 +43,8 @@ mod criterion;
 pub(crate) mod evidence;
 #[cfg(feature = "declarative-json")]
 pub mod json;
+#[cfg(feature = "declarative-json")]
+mod json_selection;
 mod judged;
 mod policy;
 mod result;

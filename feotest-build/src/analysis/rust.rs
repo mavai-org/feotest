@@ -1,39 +1,29 @@
-//! Lower a resolved text contract to Rust syntax. Only host registrations supply Rust paths.
-use super::TextContract;
+//! Lower a checked contract to Rust syntax. Only host registrations supply Rust paths.
+use super::CheckedContract;
 
-impl TextContract {
+impl CheckedContract {
     pub(crate) fn rust(&self) -> syn::File {
         let Self {
             id,
             inputs,
             service,
             criteria,
-            indexed,
+            smoke,
+            ..
         } = self;
         let criteria = criteria.rust();
-        let (input_type, input_struct, values, read): (
-            syn::Type,
-            Option<syn::ItemStruct>,
-            Vec<syn::Expr>,
-            syn::Expr,
-        ) = if *indexed {
-            (syn::parse_quote!(Input),Some(syn::parse_quote!(#[derive(Clone,Debug)] pub struct Input {ordinal:usize,pub text: ::std::string::String})),
-            inputs.iter().enumerate().map(|(index,s)|syn::parse_quote!(Input{ordinal:#index,text: ::std::string::String::from(#s)})).collect(),syn::parse_quote!(&input.text))
-        } else {
-            (
-                syn::parse_quote!(::std::string::String),
-                None,
-                inputs
-                    .iter()
-                    .map(|s| syn::parse_quote!(::std::string::String::from(#s)))
-                    .collect(),
-                syn::parse_quote!(input),
-            )
-        };
-        let key: Option<syn::ImplItemFn> = indexed.then(|| {
+        let super::inputs::Corpus {
+            input_type,
+            wrapper: input_struct,
+            entries: values,
+            arguments: call_args,
+            parameters,
+            key,
+        } = inputs;
+        let intent: Option<syn::ImplItemFn> = smoke.then(|| {
             syn::parse_quote!(
-                fn baseline_input_key(&self, input: &Input) -> Option<String> {
-                    Some(input.text.clone())
+                fn test_intent(&self) -> ::feotest::statistics::rules::TestIntent {
+                    ::feotest::statistics::rules::TestIntent::Smoke
                 }
             )
         });
@@ -43,9 +33,9 @@ impl TextContract {
         let (structure, invoke): (syn::ItemStruct, syn::Expr) = if service.arguments.is_some() {
             (
                 syn::parse_quote! {
-                    pub struct Contract { invoke: ::std::boxed::Box<dyn Fn(&str, &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> + Send + Sync> }
+                    pub struct Contract { invoke: ::std::boxed::Box<dyn Fn(#(#parameters,)* &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> + Send + Sync> }
                 },
-                syn::parse_quote!((self.invoke)(#read, cost)),
+                syn::parse_quote!((self.invoke)(#(#call_args,)*cost)),
             )
         } else {
             (
@@ -53,8 +43,8 @@ impl TextContract {
                     pub struct Contract;
                 ),
                 syn::parse_quote!({
-                    let invoke: fn(&str, &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> = #invoker;
-                    invoke(#read, cost)
+                    let invoke: fn(#(#parameters,)* &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> = #invoker;
+                    invoke(#(#call_args,)*cost)
                 }),
             )
         };
@@ -63,6 +53,13 @@ impl TextContract {
                 pub fn new() -> Self { Self { invoke: ::std::boxed::Box::new(#invoker(#(#args),*)) } }
             }
         });
+        let computed_keys = service
+            .covariates
+            .iter()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>();
+        let computed_values = service.covariates.iter().map(|(_, path)| path);
+        let controls = &service.controls;
         let kind = &service.kind;
         let service = &service.name;
         syn::parse_quote! {
@@ -71,7 +68,7 @@ impl TextContract {
             #constructor
             #input_struct
 
-            /// Text inputs in declaration order.
+            /// Inputs in declaration order.
             pub fn inputs() -> ::std::vec::Vec<#input_type> {
                 ::std::vec![#(#values),*]
             }
@@ -79,16 +76,18 @@ impl TextContract {
             impl ::feotest::service_contract::ServiceContract for Contract {
                 type Input = #input_type;
                 #key
+                #intent
+                #controls
                 type Output = ::std::string::String;
 
                 fn id(&self) -> &'static str { #id }
                 fn service_name(&self) -> &'static str { #service }
                 fn covariates(&self) -> ::std::vec::Vec<::feotest::service_contract::CovariateDeclaration> {
                     use ::feotest::service_contract::{CovariateCategory, CovariateDeclaration};
-                    ::std::vec![CovariateDeclaration::new("serviceType", CovariateCategory::Configuration), #(CovariateDeclaration::new(#factor_names, CovariateCategory::Configuration)),*]
+                    ::std::vec![CovariateDeclaration::new("serviceType", CovariateCategory::Configuration), #(CovariateDeclaration::new(#factor_names, CovariateCategory::Configuration),)* #(CovariateDeclaration::new(#computed_keys,CovariateCategory::Configuration)),*]
                 }
                 fn resolve_covariates(&self) -> ::feotest::spec::CovariateProfile {
-                    ::feotest::spec::CovariateProfile::builder().put("serviceType", #kind) #(.put(#factor_names, #factor_values))* .build()
+                    ::feotest::spec::CovariateProfile::builder().put("serviceType", #kind) #(.put(#factor_names, #factor_values))* #(.put(#computed_keys,#computed_values()))* .build()
                 }
                 fn invoke(&self, input: &#input_type, cost: &mut ::feotest::controls::Cost)
                     -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> {

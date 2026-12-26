@@ -73,7 +73,15 @@ impl Resources<'_> {
             if let Some(reference) = part.get(kind).and_then(Value::as_str) {
                 let path = self.resolve(reference)?;
                 watch(&path)?;
-                fs::read(&path).map_err(|e| format!("input-file-unreadable: {reference}: {e}"))?;
+                let bytes = fs::read(&path)
+                    .map_err(|e| format!("input-file-unreadable: {reference}: {e}"))?;
+                let filename = Path::new(reference)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .ok_or("invalid media filename")?;
+                part[kind] =
+                    serde_yaml::to_value(serde_json::json!({"filename":filename,"bytes":bytes}))
+                        .map_err(|e| e.to_string())?;
             }
         }
         Ok(())
@@ -100,6 +108,9 @@ impl Resources<'_> {
                 }
             } else if input.is_mapping() {
                 self.part(input)?;
+                if let Some(text) = input.get("text").and_then(Value::as_str) {
+                    *input = Value::String(text.into());
+                }
             }
             if let Some(rubric) = entry.get_mut("rubric") {
                 self.text(rubric)?;

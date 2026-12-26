@@ -24,7 +24,7 @@ use crate::controls::{ExecutionConfig, PacingConfig};
 use crate::model::{BudgetExhaustedBehavior, TestIntent, ThresholdOrigin};
 use crate::ptest::ProbabilisticTest;
 use crate::ptest::builder::{ThresholdApproach, build_default_spec_resolver};
-use crate::ptest::probabilistic_test::build_config_overrides;
+use crate::ptest::probabilistic_test::apply_config_overrides;
 use crate::ptest::runner::{
     self, AssessmentCriteria, BaselineContext, LatencyConfig, ProbabilisticTestResult,
 };
@@ -287,7 +287,11 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
         let spec_resolver = self.resolve_spec_resolver();
         let criteria = AssessmentCriteria {
             approach: self.approach.clone(),
-            intent: self.intent,
+            intent: if self.intent == TestIntent::Smoke {
+                TestIntent::Smoke
+            } else {
+                self.contract.test_intent()
+            },
             threshold_origin: self.threshold_origin,
             contract_ref: self.contract_ref,
             latency: LatencyConfig {
@@ -296,7 +300,7 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
                     .unwrap_or(crate::latency::DEFAULT_LATENCY_CONFIDENCE),
             },
             fail_on_expired_baseline: self.fail_on_expired_baseline,
-            on_budget_exhausted: self.on_budget_exhausted,
+
             early_termination_disabled: self.early_termination_disabled,
             enforcement: AssertionEnforcement::from_environment(),
         };
@@ -311,23 +315,19 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
             pre_resolved_spec: self.baseline_spec,
             covariate_context,
         };
-        let config_overrides = self.config_overrides.or_else(|| {
-            build_config_overrides(
-                &criteria.approach,
-                self.time_budget,
-                self.token_budget,
-                self.pacing.as_ref(),
-                self.on_budget_exhausted,
-            )
-        });
-
-        let result = runner::execute_contract(
-            &self.contract,
-            inputs,
-            &criteria,
-            baseline,
-            config_overrides.as_ref(),
-        );
+        let configure = |samples| {
+            self.config_overrides.unwrap_or_else(|| {
+                apply_config_overrides(
+                    self.contract.configure_run(ExecutionConfig::new(samples)),
+                    self.time_budget,
+                    self.token_budget,
+                    self.pacing.as_ref(),
+                    self.on_budget_exhausted,
+                )
+            })
+        };
+        let result =
+            runner::execute_contract(&self.contract, inputs, &criteria, baseline, configure);
 
         crate::reporting::ConsoleRenderer::new().print_verdict(result.verdict_record());
         if self.transparent_stats {

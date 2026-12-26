@@ -10,6 +10,7 @@ pub struct Contract {
     pub id: String,
     pub service: String,
     pub inputs: Vec<Input>,
+    pub intent: Option<String>,
     pub criteria: Vec<serde_json::Value>,
     #[serde(default)]
     pub transforms: std::collections::BTreeMap<String, String>,
@@ -18,8 +19,11 @@ pub struct Contract {
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Input {
-    Text(String),
-    Expected { input: String, expected: Forms },
+    Expected {
+        input: serde_json::Value,
+        expected: Forms,
+    },
+    Plain(serde_json::Value),
 }
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -48,6 +52,9 @@ pub struct Definition {
     #[serde(rename = "type")]
     pub kind: String,
     pub configuration: Value,
+    pub budget: Option<crate::analysis::controls::Budget>,
+    #[serde(default)]
+    pub optimizations: Vec<serde_json::Value>,
     #[serde(default)]
     pub explorations: Vec<serde_yaml::Mapping>,
 }

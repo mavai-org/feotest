@@ -1,0 +1,11 @@
+format: mavai-contract/1
+contract: structured-selection
+service: projection
+transforms: {stock-xml: xml, custom-xml: xml-reader, stock-yaml: yaml, custom-json: json-reader}
+criteria:
+  - postconditions:
+      - {in: stock-xml, path: '/r/n', equals: '4.25'}
+      - {in: custom-xml, path: 'count(/r/n)', eq: 1}
+  - postconditions: [{in: stock-yaml, path: '$.value', equals: 'no'}]
+  - postconditions: [{in: custom-json, path: '$', count-equals: 1}]
+inputs: [sample]

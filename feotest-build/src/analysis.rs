@@ -1,5 +1,9 @@
-//! Static semantics of the text-to-text subset. Only this pass constructs checked IR.
+//! Static semantics of deterministic declarations. Only this pass constructs checked IR.
+mod comparison;
+pub mod controls;
 mod criteria;
+pub mod inputs;
+mod model;
 mod rust;
 
 use std::path::Path;
@@ -7,12 +11,12 @@ use std::path::Path;
 use super::bindings::{Binding, Registry, Resolved};
 use super::syntax::{Contract, Input, Services};
 
-pub struct TextContract {
+pub struct CheckedContract {
     id: String,
-    inputs: Vec<String>,
+    inputs: inputs::Corpus,
+    smoke: bool,
     service: Resolved,
     criteria: criteria::Criteria,
-    indexed: bool,
 }
 
 pub enum Diagnostic {
@@ -41,7 +45,7 @@ pub fn check(
     declaration: Contract,
     definitions: Services,
     bindings: &[Binding<'_>],
-) -> Result<TextContract, Diagnostic> {
+) -> Result<CheckedContract, Diagnostic> {
     if declaration.format != "mavai-contract/1" {
         return Err(Diagnostic::Contract(
             "format must be mavai-contract/1".into(),
@@ -62,18 +66,15 @@ pub fn check(
         .inputs
         .iter()
         .any(|i| matches!(i, Input::Expected { .. }));
-    Ok(TextContract {
+    let service = resolve_service(definitions, &declaration.service, bindings)?;
+    let inputs = inputs::Corpus::bind(declaration.inputs, &service.signature, indexed)
+        .map_err(Diagnostic::Contract)?;
+    Ok(CheckedContract {
         id: declaration.id,
-        inputs: declaration
-            .inputs
-            .into_iter()
-            .map(|i| match i {
-                Input::Text(s) | Input::Expected { input: s, .. } => s,
-            })
-            .collect(),
+        inputs,
+        smoke: declaration.intent.as_deref() == Some("smoke"),
+        service,
         criteria,
-        indexed,
-        service: resolve_service(definitions, &declaration.service, bindings)?,
     })
 }
 
@@ -90,37 +91,37 @@ fn resolve_service(
     let registry = Registry::new(bindings).map_err(Diagnostic::Registration)?;
     let mut selected = None;
     for (service_name, definition) in definitions.services {
-        let resolved = registry
-            .resolve(&service_name, &definition.kind, &definition.configuration)
-            .map_err(Diagnostic::Services)?;
-        if !definition.explorations.is_empty() {
-            let baseline = definition
-                .configuration
-                .as_mapping()
-                .expect("registry checked the configuration");
-            let mut points = vec![baseline.clone()];
-            for delta in &definition.explorations {
-                let mut point = baseline.clone();
-                for (key, value) in delta {
-                    if key.as_str() != Some("configurationName") {
-                        point.insert(key.clone(), value.clone());
-                    }
-                }
-                registry
-                    .resolve(
-                        &service_name,
-                        &definition.kind,
-                        &serde_yaml::Value::Mapping(point.clone()),
-                    )
-                    .map_err(Diagnostic::Services)?;
-                if points.contains(&point) {
-                    return Err(Diagnostic::Services(format!(
-                        "services.{service_name}.explorations: duplicate configuration point"
-                    )));
-                }
-                points.push(point);
-            }
+        let builtin = matches!(
+            definition.kind.as_str(),
+            "language-model" | "language-model-judge"
+        );
+        if builtin && service_name != name {
+            continue;
         }
+        let mut resolved = match definition.kind.as_str() {
+            "language-model" => model::resolve(&service_name, &definition.configuration, bindings)?,
+            "language-model-judge" => {
+                return Err(Diagnostic::Services(format!(
+                    "services.{name}: language-model-judge requires the judge backend"
+                )));
+            }
+            _ => registry
+                .resolve(&service_name, &definition.kind, &definition.configuration)
+                .map_err(Diagnostic::Services)?,
+        };
+        let pacing = definition
+            .configuration
+            .get("pacing")
+            .cloned()
+            .map(serde_yaml::from_value)
+            .transpose()
+            .map_err(|e| Diagnostic::Services(e.to_string()))?;
+        resolved.controls = controls::emit(definition.budget.as_ref(), pacing.as_ref());
+        if builtin {
+            selected = Some(resolved);
+            continue;
+        }
+        validate_grid(&registry, &service_name, &definition, &resolved)?;
         if service_name == name {
             selected = Some(resolved);
         }
@@ -138,4 +139,67 @@ fn resolve_service(
             .map_err(Diagnostic::Services);
     }
     Err(Diagnostic::MissingService(name.into()))
+}
+
+fn same_point(a: &[(String, String)], b: &[(String, String)]) -> bool {
+    a.len() == b.len() && a.iter().all(|factor| b.contains(factor))
+}
+
+fn validate_grid(
+    registry: &Registry,
+    service_name: &str,
+    definition: &crate::syntax::Definition,
+    resolved: &Resolved,
+) -> Result<(), Diagnostic> {
+    for opt in &definition.optimizations {
+        if let Some(initial) = opt.get("initial") {
+            let mut point = definition.configuration.clone();
+            for (key, v) in initial.as_object().into_iter().flatten() {
+                if key != "configurationName" {
+                    point[key] =
+                        serde_yaml::to_value(v).map_err(|e| Diagnostic::Services(e.to_string()))?;
+                }
+            }
+            let checked = registry
+                .resolve(service_name, &definition.kind, &point)
+                .map_err(Diagnostic::Services)?;
+            if same_point(&checked.factors, &resolved.factors) {
+                return Err(Diagnostic::Services(
+                    "optimization-initial-restates-baseline".into(),
+                ));
+            }
+        }
+    }
+    if !definition.explorations.is_empty() {
+        let baseline = definition
+            .configuration
+            .as_mapping()
+            .expect("registry checked the configuration");
+        let mut points = vec![resolved.factors.clone()];
+        for delta in &definition.explorations {
+            let mut point = baseline.clone();
+            for (key, value) in delta {
+                if key.as_str() != Some("configurationName") {
+                    point.insert(key.clone(), value.clone());
+                }
+            }
+            let checked = registry
+                .resolve(
+                    service_name,
+                    &definition.kind,
+                    &serde_yaml::Value::Mapping(point.clone()),
+                )
+                .map_err(Diagnostic::Services)?;
+            if points
+                .iter()
+                .any(|prior| same_point(prior, &checked.factors))
+            {
+                return Err(Diagnostic::Services(format!(
+                    "services.{service_name}.explorations: duplicate configuration point"
+                )));
+            }
+            points.push(checked.factors);
+        }
+    }
+    Ok(())
 }

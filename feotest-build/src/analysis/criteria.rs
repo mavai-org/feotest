@@ -29,7 +29,8 @@ pub(super) struct Check {
     pub input: Option<usize>,
     pub optional: bool,
     pub view: Option<syn::Ident>,
-    json: bool,
+    selected_view: bool,
+    registered: bool,
     selector: Option<String>,
 }
 pub(super) enum Op {
@@ -41,6 +42,7 @@ pub(super) enum Op {
     Parses,
     Boolean(bool),
     Null,
+    Comparison(&'static str, syn::Expr),
 }
 
 fn diagnostic(msg: impl Into<String>) -> Diagnostic {
@@ -59,7 +61,7 @@ fn extension(
         .map_err(|e| Diagnostic::Registration(format!("{namespace} {name}: {e}")))
 }
 impl Op {
-    pub const fn label(&self) -> &str {
+    pub const fn label(&self) -> &'static str {
         match self {
             Self::Contains(_) => "contains",
             Self::Equals(_) => "equals",
@@ -69,12 +71,13 @@ impl Op {
             Self::Parses => "parses",
             Self::Boolean(_) => "is",
             Self::Null => "is-null",
+            Self::Comparison(label, _) => label,
         }
     }
 }
 struct View {
     id: syn::Ident,
-    json: bool,
+    stock: bool,
 }
 type Views = BTreeMap<String, View>;
 
@@ -106,20 +109,22 @@ fn check(
         .flatten()
         .map(|(k, _)| k.as_str())
     {
-        if !matches!(
-            key,
-            "contains"
-                | "equals"
-                | "not-equals"
-                | "one-of"
-                | "satisfies"
-                | "parses"
-                | "in"
-                | "path"
-                | "is"
-                | "is-null"
-                | "optional"
-        ) {
+        if !super::comparison::FORMS.contains(&key)
+            && !matches!(
+                key,
+                "contains"
+                    | "equals"
+                    | "not-equals"
+                    | "one-of"
+                    | "satisfies"
+                    | "parses"
+                    | "in"
+                    | "path"
+                    | "is"
+                    | "is-null"
+                    | "optional"
+            )
+        {
             return Err(diagnostic(format!("{origin}.{key}: lowering unavailable")));
         }
     }
@@ -134,6 +139,8 @@ fn check(
             serde_json::from_value(form["one-of"].clone())
                 .map_err(|_| diagnostic(format!("{origin}.one-of: expected text alternatives")))?,
         )
+    } else if let Some((label, expr)) = super::comparison::bind(form).map_err(diagnostic)? {
+        Op::Comparison(label, expr)
     } else if let Some(expected) = form["is"].as_bool() {
         Op::Boolean(expected)
     } else if form["is-null"] == true {
@@ -162,22 +169,18 @@ fn check(
                 .ok_or_else(|| diagnostic(format!("view-undeclared: {wire}")))?,
         )
     };
-    let json = view.is_some_and(|v| v.json);
-    if selector.is_some() && (!json || matches!(op, Op::Custom(_) | Op::Parses)) {
+    let stock = view.is_some_and(|v| v.stock);
+    if selector.is_some() && matches!(op, Op::Custom(_) | Op::Parses) {
         return Err(diagnostic(format!(
             "{origin}.path: selection lowering required for this subject or form"
-        )));
-    }
-    if !json && matches!(op, Op::Boolean(_) | Op::Null) {
-        return Err(diagnostic(format!(
-            "{origin}: this comparison requires a supported JSON view"
         )));
     }
     Ok(Check {
         op,
         origin,
         input,
-        json,
+        selected_view: view.is_some(),
+        registered: view.is_some() && !stock,
         selector: selector.map(str::to_owned),
         view: view.map(|v| v.id.clone()),
         optional: form["optional"].as_bool().unwrap_or(false),
@@ -190,17 +193,23 @@ impl Criteria {
         for (i, (wire, transform)) in contract.transforms.iter().enumerate() {
             let id = syn::parse_str::<syn::Ident>(&format!("view_{i}"))
                 .expect("generated view identifier");
-            let json = transform == "json";
-            let transform = if json {
+            let stock = matches!(transform.as_str(), "json" | "xml" | "yaml");
+            let transform = if stock {
+                let parser: syn::Ident = syn::parse_str(if transform == "json" {
+                    "parse"
+                } else {
+                    transform
+                })
+                .expect("stock parser");
                 syn::parse_quote!(
-                    |text: &::std::string::String| ::feotest::criteria::json::parse(text)
+                    |text: &::std::string::String| ::feotest::criteria::json::#parser(text)
                 )
             } else {
                 let path = extension(bindings, "transform", transform)?;
                 syn::parse_quote!(#path)
             };
             views.push((id.clone(), transform));
-            names.insert(wire.clone(), View { id, json });
+            names.insert(wire.clone(), View { id, stock });
         }
         let mut rows = Vec::new();
         for (i, source) in contract.criteria.iter().enumerate() {
@@ -231,6 +240,11 @@ impl Criteria {
         if rows.iter().any(|r| !unique.insert(&r.name)) {
             return Err(diagnostic("criterion names must be unique"));
         }
+        views.retain(|(id, _)| {
+            rows.iter()
+                .flat_map(|row| &row.checks)
+                .any(|check| check.view.as_ref() == Some(id))
+        });
         Ok(Self { views, rows })
     }
 }
@@ -393,21 +407,35 @@ impl Check {
         let predicate: syn::Expr = match &self.op {
             Op::Custom(path) => syn::parse_quote!(#path),
             Op::Parses => syn::parse_quote!(|_| Ok(())),
-            op if self.json => {
+            op if self.selected_view
+                || matches!(op, Op::Comparison(_, _) | Op::Boolean(_) | Op::Null) =>
+            {
                 let comparison: syn::Expr = match op {
-                    Op::Boolean(value) => syn::parse_quote!(Boolean(#value)),
-                    Op::Null => syn::parse_quote!(Null),
-                    Op::Equals(text) => syn::parse_quote!(Equals(#text)),
-                    Op::NotEquals(text) => syn::parse_quote!(NotEquals(#text)),
-                    Op::Contains(text) => syn::parse_quote!(Contains(#text)),
-                    Op::OneOf(items) => syn::parse_quote!(OneOf(&[#(#items),*])),
+                    Op::Comparison(_, expr) => expr.clone(),
+                    Op::Boolean(value) => {
+                        syn::parse_quote!(::feotest::criteria::json::Comparison::Boolean(#value))
+                    }
+                    Op::Null => syn::parse_quote!(::feotest::criteria::json::Comparison::Null),
+                    Op::Equals(text) => {
+                        syn::parse_quote!(::feotest::criteria::json::Comparison::Equals(#text))
+                    }
+                    Op::NotEquals(text) => {
+                        syn::parse_quote!(::feotest::criteria::json::Comparison::NotEquals(#text))
+                    }
+                    Op::Contains(text) => {
+                        syn::parse_quote!(::feotest::criteria::json::Comparison::Contains(#text))
+                    }
+                    Op::OneOf(items) => {
+                        syn::parse_quote!(::feotest::criteria::json::Comparison::OneOf(&[#(#items),*]))
+                    }
                     Op::Custom(_) | Op::Parses => unreachable!(),
                 };
                 let selector: syn::Expr = self.selector.as_ref().map_or_else(
                     || syn::parse_quote!(None),
                     |path| syn::parse_quote!(Some(#path)),
                 );
-                syn::parse_quote!({ use ::feotest::criteria::json::Comparison::*; #comparison.selecting(#selector,#label).expect("validated JSONPath") })
+                let registered = self.registered;
+                syn::parse_quote!({#comparison.on(#selector,#label,#registered)})
             }
             op => {
                 let (test, reason): (syn::Expr, String) = match op {

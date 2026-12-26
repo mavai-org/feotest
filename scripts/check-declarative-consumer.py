@@ -168,8 +168,13 @@ def check_scoped_consumer(directory):
     run(copy, args, rejection=["type mismatch", "two_words"])
 
 
+    for name, target in [("main.rs", main), ("build.rs", copy / "build.rs"), ("paced.yaml", copy / "paced.yaml"), ("projections.yaml", copy / "projections.yaml"), ("model.yaml",copy / "model.yaml")]:
+        shutil.copyfile(fixture / "oracle" / name, target)
+    run(copy, args, env=os.environ | {"FEOTEST_ORACLE": str(COMPILER / "oracle/corpus/valid")})
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temporary:
         check(Path(temporary))
         check_scoped_consumer(Path(temporary))
-        print("Passed generated shared views, optional slack, input-scoped expectations, the oracle JSON boolean contract and predicate-signature checks.")
+        print("Passed generated shared views, optional slack, input-scoped expectations, oracle comparisons, stock and registered projections, embedded media, positional bindings, run controls and predicate-signature checks.")

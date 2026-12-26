@@ -65,11 +65,6 @@ pub struct AssessmentCriteria {
     /// If true, an expired baseline forces the verdict to `Fail` rather
     /// than only emitting a warning.
     pub fail_on_expired_baseline: bool,
-    /// What to do when a budget is exhausted. Applied to the runner's
-    /// synthesized execution config when the caller did not supply an
-    /// explicit `ExecutionConfig`. An explicit config carries its own
-    /// setting and is respected as-is.
-    pub on_budget_exhausted: Option<BudgetExhaustedBehavior>,
     /// When true, the per-sample early-termination check is disabled: every
     /// declared sample runs even once the verdict is determined. The runner
     /// then leaves `min_pass_rate` / `min_samples_for_validity` unset, so the
@@ -227,7 +222,7 @@ pub fn execute_contract<C: ServiceContract>(
     inputs: &[C::Input],
     criteria: &AssessmentCriteria,
     baseline: BaselineContext,
-    config_overrides: Option<&ExecutionConfig>,
+    configure: impl FnOnce(u32) -> ExecutionConfig,
 ) -> ProbabilisticTestResult
 where
     C::Output: 'static,
@@ -289,7 +284,7 @@ where
         },
     );
     let config = resolve_execution_config(
-        config_overrides,
+        configure(prepared.plan.samples),
         criteria,
         &prepared,
         success_bar,
@@ -837,28 +832,15 @@ fn smoke_success_bar(
     required?.into_iter().max()
 }
 
-/// Synthesises the execution config for a run: an explicit caller override is
-/// used as-is, otherwise one is built from the planned sample size and the
-/// criteria's budget-exhaustion behaviour. Early termination is wired in only
-/// under a meaningful floor — a `0.0` floor (the bare-samples plan) runs
-/// every sample and lets each criterion's rule decide the verdict — and
-/// only when the functional outcome can end the run (see
-/// [`functional_outcome_may_end_run`]).
+/// Apply warmup and the resolved statistical stopping rule after run controls.
 fn resolve_execution_config(
-    config_overrides: Option<&ExecutionConfig>,
+    mut config: ExecutionConfig,
     criteria: &AssessmentCriteria,
     prepared: &Preparation,
     success_bar: SuccessBar,
     warmup: u32,
 ) -> ExecutionConfig {
     let plan = &prepared.plan;
-    let mut config = config_overrides.cloned().unwrap_or_else(|| {
-        let mut c = ExecutionConfig::new(plan.samples);
-        if let Some(behaviour) = criteria.on_budget_exhausted {
-            c = c.with_on_budget_exhausted(behaviour);
-        }
-        c
-    });
     if plan.floor > 0.0
         && !criteria.early_termination_disabled
         && functional_outcome_may_end_run(criteria.enforcement, &prepared.latency_constraints)
@@ -1103,13 +1085,8 @@ fn build_latency_dimension(
     ))
 }
 
-/// Adjusts the stats-derived verdict in response to a budget-exhausted
-/// termination. Zero completed samples always force `Verdict::Fail`.
-/// Otherwise the configured `BudgetExhaustedBehavior` decides: `Fail`
-/// forces `Verdict::Fail` with a `BUDGET_EXHAUSTED` warning;
-/// `EvaluatePartial` preserves the stats-derived verdict with a
-/// `BUDGET_EXHAUSTED_PARTIAL` warning. Non-budget terminations pass
-/// the verdict through unchanged.
+/// Apply the exhaustion policy to the measured result. An explicit
+/// inconclusive policy also applies when the budget permitted no samples.
 fn apply_budget_exhaustion_policy(
     summary: &ExecutionSummary,
     config: &ExecutionConfig,
@@ -1130,6 +1107,15 @@ fn apply_budget_exhaustion_policy(
     let planned = summary.samples_planned();
     let consumption = consumption_phrase(summary.termination().reason(), summary, config);
 
+    if config.on_budget_exhausted() == BudgetExhaustedBehavior::Inconclusive {
+        warnings.push(Warning::new(
+            "BUDGET_EXHAUSTED",
+            format!(
+                "{budget_name} budget exhausted at {executed}/{planned} samples ({consumption})"
+            ),
+        ));
+        return Verdict::Inconclusive;
+    }
     if executed == 0 {
         warnings.push(Warning::new(
             "BUDGET_EXHAUSTED_NO_SAMPLES",
@@ -1142,6 +1128,7 @@ fn apply_budget_exhaustion_policy(
     }
 
     match config.on_budget_exhausted() {
+        BudgetExhaustedBehavior::Inconclusive => Verdict::Inconclusive,
         BudgetExhaustedBehavior::Fail => {
             warnings.push(Warning::new(
                 "BUDGET_EXHAUSTED",

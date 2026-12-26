@@ -79,12 +79,18 @@ pub fn services(data: &Value, symbols: &Symbols<'_>) -> Result {
             symbols.resolve("type", kind)?;
         }
         let baseline = overlay(&service["configuration"], &Value::Null);
+        if kind == "language-model" {
+            model_capabilities(&baseline)?;
+        }
         if kind == "language-model-judge" {
             judge_configuration(&baseline)?;
         }
         let mut points = vec![baseline.clone()];
         for delta in entries(&service["explorations"]) {
             let point = overlay(&baseline, delta);
+            if kind == "language-model" {
+                model_capabilities(&point)?;
+            }
             if points.contains(&point) {
                 return Err("exploration-duplicate-point".into());
             }
@@ -113,6 +119,9 @@ pub fn services(data: &Value, symbols: &Symbols<'_>) -> Result {
             }
             if opt.get("initial").is_some() {
                 let point = overlay(&baseline, &opt["initial"]);
+                if kind == "language-model" {
+                    model_capabilities(&point)?;
+                }
                 if point == baseline {
                     return Err("optimization-initial-restates-baseline".into());
                 }
@@ -135,6 +144,25 @@ pub fn services(data: &Value, symbols: &Symbols<'_>) -> Result {
                     }
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+fn model_capabilities(config: &Value) -> Result {
+    let provider = config["provider"].as_str().unwrap_or("generic");
+    let permits = |cap: &str| match cap {
+        "response-schema" | "image-input" => provider != "apertus",
+        "document-input" => !matches!(provider, "apertus" | "ollama"),
+        "audio-input" => matches!(provider, "openai" | "generic"),
+        "thinking" | "prompt-caching" => provider == "anthropic",
+        _ => false,
+    };
+    for capability in entries(&config["capabilities"]).filter_map(Value::as_str) {
+        if !permits(capability) {
+            return Err(format!(
+                "provider {provider} cannot encode capability {capability}"
+            ));
         }
     }
     Ok(())
@@ -170,31 +198,62 @@ fn judge(form: &Value, services: &Value, media: bool) -> Result {
     Ok(())
 }
 
-fn set_claim(set: &Value) -> Result {
-    let members = |key: &str| {
-        entries(&set[key])
-            .map(Value::to_string)
-            .collect::<BTreeSet<_>>()
-    };
-    let optional = members("optional");
-    if let Some(shared) = optional.intersection(&members("required")).next() {
-        return Err(format!("set-of-lists-overlap: {shared}"));
-    }
-    if let Some(floor) = set.get("min-present") {
-        let n = optional.len() as u64;
-        let count = floor.as_u64().or_else(|| {
-            floor
-                .as_str()?
-                .strip_suffix('%')?
-                .parse::<u64>()
-                .ok()
-                .map(|p| p * n / 100)
-        });
-        if count.is_some_and(|c| c >= n) {
-            return Err("set-of-min-present-bounds".into());
+pub fn unique_members(set: &Value, key: &str) -> Vec<Value> {
+    let mut values = Vec::new();
+    for value in entries(&set[key]) {
+        if values.iter().any(|prior| equivalent(prior, value)) {
+            println!("cargo:warning=duplicate {key} set-of member");
+        } else {
+            values.push(value.clone());
         }
     }
-    Ok(())
+    values
+}
+fn equivalent(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            x.to_string().parse::<bigdecimal::BigDecimal>().ok() == y.to_string().parse().ok()
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| equivalent(v, w))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|w| equivalent(v, w)))
+        }
+        _ => a == b,
+    }
+}
+pub fn minimum(set: &Value, n: usize) -> std::result::Result<usize, String> {
+    use bigdecimal::{BigDecimal, ToPrimitive};
+    let Some(floor) = set.get("min-present") else {
+        return Ok(0);
+    };
+    let count = floor.as_u64().map_or_else(
+        || {
+            let p = floor
+                .as_str()
+                .and_then(|s| s.strip_suffix('%'))
+                .and_then(|s| s.parse::<BigDecimal>().ok());
+            p.and_then(|p| (p * BigDecimal::from(n as u64) / BigDecimal::from(100)).to_usize())
+        },
+        |u| usize::try_from(u).ok(),
+    );
+    count
+        .filter(|c| *c < n)
+        .ok_or_else(|| "set-of-min-present-bounds".into())
+}
+fn set_claim(set: &Value) -> Result {
+    let required = unique_members(set, "required");
+    let optional = unique_members(set, "optional");
+    if let Some(shared) = optional
+        .iter()
+        .find(|v| required.iter().any(|w| equivalent(v, w)))
+    {
+        return Err(format!("set-of-lists-overlap: {shared}"));
+    }
+    minimum(set, optional.len()).map(|_| ())
 }
 
 /// A path with no explicit view uses a unique parses anchor, then the sole declared view.
@@ -294,6 +353,19 @@ pub fn contract(data: &Value, paired: Option<&Value>, symbols: &Symbols<'_>) -> 
     for input in entries(inputs) {
         if let Some(s) = paired {
             let under_test = &s["services"][data["service"].as_str().unwrap()]["type"];
+            if under_test == "language-model" {
+                let config = &s["services"][data["service"].as_str().unwrap()]["configuration"];
+                for part in forms(input.get("input").unwrap_or(input)) {
+                    for kind in ["audio", "document", "image", "file"] {
+                        if part.get(kind).is_some()
+                            && !entries(&config["capabilities"])
+                                .any(|v| v == &format!("{kind}-input"))
+                        {
+                            return Err(format!("undeclared model input capability: {kind}"));
+                        }
+                    }
+                }
+            }
             let exchange = input.get("response").is_some();
             if under_test == "language-model-judge" && !exchange {
                 return Err("judge-under-test-input-shape".into());
