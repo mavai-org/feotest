@@ -21,6 +21,26 @@ def run(directory, args, *, rejection=None):
     return result.stdout.strip()
 
 
+def check_lowering(consumer, cargo, executable):
+    # A source-language oracle independent of the Rust builder and evaluator.
+    # JSON documents are also YAML. Serialising the data preserves literal
+    # backslashes, quotes and newlines without duplicating YAML escaping here.
+    contract = consumer / "contract.yaml"
+    original = contract.read_text()
+    inputs = ["", "Hello", "hello", "café", "cafe\u0301", 'a"\\b', "{{ x }}", "a\nb"]
+    for needle in ["", "hello", "é", '"\\', "{{", "\n"]:
+        criterion = {"threshold": 0.73, "contains": needle}
+        declaration = {"format": "mavai-contract/1", "contract": "literal-check",
+                       "service": "greeter", "criteria": [criterion], "inputs": inputs}
+        contract.write_text(json.dumps(declaration))
+        run(consumer, cargo)
+        expected = ["criterion-1-contains 0.73", *[str(needle in x).lower() for x in inputs]]
+        actual = run(consumer, [executable, "--sample-results"]).splitlines()
+        if actual != expected:
+            raise AssertionError(f"substring {needle!r}: expected {expected}, got {actual}")
+    contract.write_text(original)
+
+
 def check(directory):
     consumer = directory / "consumer"
     shutil.copytree(FIXTURE, consumer, ignore=shutil.ignore_patterns("target"))
@@ -53,12 +73,14 @@ def check(directory):
     run(consumer, cargo, rejection=["contract.yaml", "greeter", "services.yaml"])
     services.write_text(original)
 
+    check_lowering(consumer, cargo, executable)
+
     main = consumer / "src/main.rs"
     main.write_text(main.read_text() + "\nfn wrong_signature(_: u32) -> bool { true }\n")
     build = consumer / "build.rs"
     build.write_text(build.read_text().replace("crate::echo", "crate::wrong_signature"))
     run(consumer, cargo, rejection=["mismatched types", "wrong_signature"])
-    print("Passed native parity, both YAML rebuilds, standalone execution and Rust binding rejection.")
+    print("Passed native parity, both YAML rebuilds, standalone execution, 48 differential cases and Rust binding rejection.")
 
 
 if __name__ == "__main__":
