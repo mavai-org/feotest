@@ -206,7 +206,7 @@ impl SentinelRunner {
         let target = self.output.as_deref().unwrap_or("-");
         if target == "-" {
             for baseline in baselines {
-                let yaml = baseline.to_yaml().expect("serialise baseline");
+                let yaml = baseline.signed_yaml().expect("serialise baseline");
                 println!("---");
                 println!("{yaml}");
             }

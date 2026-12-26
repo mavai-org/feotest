@@ -20,7 +20,7 @@ fn measure_writes_expiration_block_that_round_trips_through_resolver() {
 
     let measure_result = MeasureExperiment::builder()
         .service_contract_id("expiry-uc")
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| common::SimpleServiceContract::new("expiry-uc"))
         .samples(30)
         .inputs(&inputs)
         .baseline_dir(dir.path())
@@ -49,7 +49,7 @@ fn evaluate_at_future_time_crosses_expiry_boundary() {
 
     MeasureExperiment::builder()
         .service_contract_id("boundary-uc")
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| common::SimpleServiceContract::new("boundary-uc"))
         .samples(30)
         .inputs(&inputs)
         .baseline_dir(dir.path())
@@ -93,7 +93,7 @@ fn ptest_with_expired_baseline_warns_by_default_and_still_passes() {
     // end-to-end rather than patching the YAML directly.
     MeasureExperiment::builder()
         .service_contract_id("warn-only")
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| common::SimpleServiceContract::new("warn-only"))
         .samples(30)
         .inputs(&inputs)
         .baseline_dir(dir.path())
@@ -149,7 +149,7 @@ fn ptest_with_fail_on_expired_produces_fail_verdict() {
     let end = "2020-01-01T00:00:00Z".to_string();
     let mut spec = MeasureExperiment::builder()
         .service_contract_id("strict")
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| common::SimpleServiceContract::new("strict"))
         .samples(30)
         .inputs(&inputs)
         .build()
@@ -192,7 +192,7 @@ fn ptest_with_no_expiration_block_attaches_no_info() {
     // No expires_in_days: the block is omitted.
     MeasureExperiment::builder()
         .service_contract_id("no-block")
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| common::SimpleServiceContract::new("no-block"))
         .samples(30)
         .inputs(&inputs)
         .baseline_dir(dir.path())
@@ -224,7 +224,7 @@ fn evaluate_at_now_matches_evaluate() {
 
     MeasureExperiment::builder()
         .service_contract_id("matches-now")
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| common::SimpleServiceContract::new("matches-now"))
         .samples(30)
         .inputs(&inputs)
         .baseline_dir(dir.path())

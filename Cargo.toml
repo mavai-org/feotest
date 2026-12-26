@@ -39,6 +39,7 @@ webhook = ["dep:ureq"]
 language-model-judge = ["dep:ureq"]
 
 [dependencies]
+tempfile = { version = "3", default-features = false }
 clap = { version = "4", features = ["derive"] }
 feotest-macros = { path = "feotest-macros", version = "0.2.0" }
 include_dir = "0.7"
@@ -64,7 +65,6 @@ jsonschema = "0.47.0"
 # dependency cannot compute MD5, so the RustCrypto `md-5` crate carries
 # exactly this one check.
 md-5 = "0.10"
-tempfile = "3"
 trybuild = "1"
 
 [lints]

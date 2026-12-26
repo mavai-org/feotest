@@ -404,7 +404,7 @@ mod tests {
         use crate::spec::baseline::{
             ExecutionBlock, RequirementsBlock, StatisticsBlock, SuccessRateBlock,
         };
-        BaselineSpec::new(
+        let mut spec = BaselineSpec::new(
             "test",
             "2026-01-01T00:00:00Z",
             ExecutionBlock {
@@ -429,6 +429,8 @@ mod tests {
                 latency_distribution: None,
                 per_criterion: None,
             },
-        )
+        );
+        spec.inputs_identity = "test-corpus".into();
+        spec
     }
 }

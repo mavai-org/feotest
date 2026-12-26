@@ -100,9 +100,9 @@ impl feotest::service_contract::ServiceContract for SleepingContract {
     }
 }
 
-// Scenario 1 — no latency config → dimension absent, assert_all ≡ assert_contract.
+// An unconstrained run describes the passing latencies without judging them.
 #[test]
-fn scenario_no_latency_config_dimension_absent() {
+fn unconstrained_run_reports_descriptive_latency() {
     let inputs = vec!["input".to_string()];
     let result = ProbabilisticTest::for_contract(SleepingContract::new(
         "latency-scenario-1",
@@ -112,7 +112,13 @@ fn scenario_no_latency_config_dimension_absent() {
     .approach(threshold_first(30, 0.80))
     .run();
 
-    assert!(result.verdict_record().latency().is_none());
+    let latency = result.verdict_record().latency().expect("passing samples");
+    assert_eq!(latency.evaluations().len(), 0);
+    assert!(latency.verdict().is_none());
+    assert_eq!(
+        latency.observed_percentiles().first().unwrap().0,
+        Percentile::P50
+    );
     assert!(result.passed());
     result.verdict_record().assert_all();
 }
@@ -261,7 +267,7 @@ fn scenario_baseline_p95_violated_fails_assert_latency() {
 }
 
 // A baseline's latencies assert nothing the contract does not declare: with
-// no percentile asserted against the baseline there is no latency dimension.
+// no percentile asserted against the baseline there is no latency verdict.
 #[test]
 fn scenario_undeclared_percentiles_are_not_asserted() {
     let result = build_baseline_and_run(
@@ -270,7 +276,13 @@ fn scenario_undeclared_percentiles_are_not_asserted() {
         Duration::from_millis(60),
         &[],
     );
-    assert!(result.verdict_record().latency().is_none());
+    let latency = result.verdict_record().latency().expect("passing samples");
+    assert_eq!(latency.evaluations().len(), 0);
+    assert!(latency.verdict().is_none());
+    assert_eq!(
+        latency.observed_percentiles().first().unwrap().0,
+        Percentile::P50
+    );
     assert!(result.passed());
 }
 

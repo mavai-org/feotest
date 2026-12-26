@@ -190,6 +190,7 @@ impl JudgeCounts {
 // mavai-ref: JVI-C5P3EQE — do not remove (resolves in mavai-orchestrator)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CriterionCounts {
+    pub(crate) evidence: super::evidence::Evidence,
     criterion: String,
     pass: u32,
     fail: u32,
@@ -202,6 +203,7 @@ impl CriterionCounts {
     const fn new(criterion: String) -> Self {
         Self {
             criterion,
+            evidence: super::evidence::Evidence::new(),
             pass: 0,
             fail: 0,
             undecided: 0,
@@ -214,6 +216,7 @@ impl CriterionCounts {
     /// every violation by the violating check's name and every judge's check
     /// under its judge.
     fn record(&mut self, result: &CriterionSampleResult, position: TrialPosition) {
+        self.evidence.record(result, position.input_index);
         match result.outcome() {
             CriterionOutcome::Pass => self.pass += 1,
             CriterionOutcome::Fail => self.fail += 1,

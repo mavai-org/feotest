@@ -59,17 +59,26 @@ impl<V> Check<V> {
 /// What a criterion's checks have found on one sample so far.
 #[derive(Default)]
 pub struct Tally {
+    check_states: Vec<(String, super::evidence::CheckState)>,
+    pub(super) failed_transform: bool,
     violations: Vec<ContractViolation>,
     judge_checks: Vec<JudgeCheck>,
 }
 
 impl Tally {
+    pub(super) fn has_violations(&self) -> bool {
+        !self.violations.is_empty()
+    }
     pub(crate) fn violate(&mut self, violation: ContractViolation) {
         self.violations.push(violation);
     }
 
     pub(crate) fn into_result(self, criterion: &str) -> CriterionSampleResult {
-        CriterionSampleResult::of(criterion.to_owned(), self.violations, self.judge_checks)
+        let mut result =
+            CriterionSampleResult::of(criterion.to_owned(), self.violations, self.judge_checks);
+        result.check_states = self.check_states;
+        result.failed_transform = self.failed_transform;
+        result
     }
 }
 
@@ -87,14 +96,32 @@ pub fn run_checks<V>(
 ) -> Result<(), JudgeDefect> {
     for check in checks {
         match check {
-            Check::Plain { check, .. } => {
-                if let Err(violation) = check(value) {
+            Check::Plain { name, check } => {
+                let outcome = check(value);
+                tally.check_states.push((
+                    name.clone(),
+                    if outcome.is_ok() {
+                        super::evidence::CheckState::Passed
+                    } else {
+                        super::evidence::CheckState::Failed
+                    },
+                ));
+                if let Err(violation) = outcome {
                     tally.violate(violation);
                 }
             }
             Check::PerInput { name, check } => {
                 let input = reach.input.unwrap_or_else(|| needs_input(criterion, name));
-                if let Err(violation) = check.check(input, value) {
+                let outcome = check.check(input, value);
+                tally.check_states.push((
+                    name.clone(),
+                    if outcome.is_ok() {
+                        super::evidence::CheckState::Passed
+                    } else {
+                        super::evidence::CheckState::Failed
+                    },
+                ));
+                if let Err(violation) = outcome {
                     tally.violate(violation);
                 }
             }
@@ -107,6 +134,11 @@ pub fn run_checks<V>(
 /// Counts every judge among `checks` skipped: the value they would have
 /// judged was never made.
 pub fn skip_judges<V>(checks: &[Check<V>], tally: &mut Tally) {
+    for check in checks.iter().filter(|check| check.judge().is_none()) {
+        tally
+            .check_states
+            .push((check.name(), super::evidence::CheckState::Skipped));
+    }
     for judge in checks.iter().filter_map(Check::judge) {
         tally.judge_checks.push(skipped(judge.as_ref()));
     }

@@ -511,13 +511,14 @@ fn emit_experiment(
             // Lower the marker method to a single-criterion contract: the method
             // is invoked per sample and its boolean result judged.
             struct __SentinelMeasureContract<'s> {
+                id: &'s str,
                 spec: &'s #spec_ident,
             }
             impl ::feotest::service_contract::ServiceContract for __SentinelMeasureContract<'_> {
                 type Input = ::std::string::String;
                 type Output = bool;
                 fn id(&self) -> &str {
-                    "sentinel-measure"
+                    self.id
                 }
                 fn invoke(
                     &self,
@@ -545,8 +546,8 @@ fn emit_experiment(
             }
 
             ::feotest::experiment::MeasureExperiment::builder()
-                .service_contract_id(service_contract_id)
-                .service_contract(|| __SentinelMeasureContract { spec })
+                .service_contract_id(service_contract_id.clone())
+                .service_contract(|| __SentinelMeasureContract { spec, id: &service_contract_id })
                 .samples(#samples)
                 .inputs(&inputs)
                 .build()

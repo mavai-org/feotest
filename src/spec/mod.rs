@@ -25,3 +25,7 @@ pub use matching::{ConformanceDetail, MatchResult};
 pub use namer::{CovariateProfile, baseline_filename, compute_footprint};
 pub use resolver::{SpecResolveError, SpecResolver};
 pub use selector::SelectionResult;
+
+pub(crate) mod identity;
+
+mod interchange;

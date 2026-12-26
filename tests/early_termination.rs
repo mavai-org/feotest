@@ -50,7 +50,7 @@ fn sample_size_first_terminates_on_failure_inevitable() {
     let inputs = vec!["input".to_string()];
     MeasureExperiment::builder()
         .service_contract_id("ssf-fail-inev")
-        .service_contract(|| common::SimpleServiceContract::new("baseline"))
+        .service_contract(|| common::SimpleServiceContract::new("ssf-fail-inev"))
         .samples(200)
         .inputs(&inputs)
         .baseline_dir(dir.path())

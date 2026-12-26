@@ -232,7 +232,7 @@ mod tests {
     use std::collections::HashMap;
 
     fn sample_baseline(service_contract_id: &str) -> BaselineSpec {
-        BaselineSpec::new(
+        let mut spec = BaselineSpec::new(
             service_contract_id,
             "2026-04-22T00:00:00Z",
             ExecutionBlock {
@@ -257,7 +257,9 @@ mod tests {
                 latency_distribution: None,
                 per_criterion: None,
             },
-        )
+        );
+        spec.inputs_identity = "test-corpus".into();
+        spec
     }
 
     /// Writes a fingerprinted baseline to the given directory using the

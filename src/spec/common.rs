@@ -261,8 +261,14 @@ pub fn build_success_rate_block(successes: u32, total: u32) -> SuccessRateBlock 
     } else {
         f64::from(successes) / f64::from(total)
     };
-    let se = standard_error(successes, total);
-    let (ci_lower, ci_upper) = wilson_interval(successes, total);
+    let (se, (ci_lower, ci_upper)) = if total == 0 {
+        (0.0, (0.0, 1.0))
+    } else {
+        (
+            standard_error(successes, total),
+            wilson_interval(successes, total),
+        )
+    };
     SuccessRateBlock {
         observed: round4(observed),
         standard_error: round4(se),
@@ -284,23 +290,12 @@ pub fn build_success_rate_block(successes: u32, total: u32) -> SuccessRateBlock 
 pub fn build_latency_distribution(
     successful_latencies: &[std::time::Duration],
 ) -> Option<LatencyBlock> {
-    if successful_latencies.is_empty() {
-        return None;
-    }
-    let mut ms: Vec<u64> = successful_latencies
+    let mut ms: Vec<_> = successful_latencies
         .iter()
-        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .map(|d| d.as_millis() as f64)
         .collect();
-    ms.sort_unstable();
-    let n = ms.len() as f64;
-    let sum: f64 = ms.iter().map(|&x| x as f64).sum();
-    let mean_ms = (sum / n).round() as u64;
-    let max_ms = *ms.last().expect("non-empty");
-    Some(LatencyBlock {
-        latencies_ms: ms,
-        mean_ms,
-        max_ms,
-    })
+    ms.sort_unstable_by(f64::total_cmp);
+    LatencyBlock::from_sorted(ms)
 }
 
 /// Computes the Wilson lower bound at 95% confidence.

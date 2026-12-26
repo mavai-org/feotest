@@ -178,6 +178,11 @@ where
     /// normative criteria, or if a service invocation yields a defect.
     fn execute(self, require_normative: bool) -> MeasureResult {
         let service_contract = (self.factory)();
+        let inputs_identity = crate::spec::identity::corpus(&service_contract, self.inputs);
+        assert!(
+            self.spec_resolver.is_none() || inputs_identity.is_some(),
+            "persisted baselines require baseline_input_key for structured inputs"
+        );
         let criteria = service_contract.criteria();
         require_judged_input(&service_contract, &criteria, self.inputs);
         if require_normative {
@@ -222,18 +227,48 @@ where
         // baseline, with its full configuration recorded as provenance.
         let judges = JudgeIdentity::of(&criteria);
         let mut spec = spec;
+        spec.inputs_identity = inputs_identity.unwrap_or_default();
+        service_contract
+            .service_name()
+            .clone_into(&mut spec.service_name);
+        spec.evidence = result
+            .criteria_counts()
+            .per_criterion()
+            .iter()
+            .map(|c| (c.criterion().to_owned(), c.evidence.fields()))
+            .collect();
+        spec.observational = criteria
+            .targets()
+            .into_iter()
+            .filter(|(_, target)| matches!(target, CriterionTarget::ZeroFailures))
+            .map(|(name, _)| name.to_owned())
+            .collect();
         spec.provenance.extend(judges.provenance().iter().cloned());
-        let cov_keys: Vec<&str> = self
-            .covariate_keys
+        let (keys, profile) = if self.covariate_keys.is_empty() && self.covariate_profile.is_empty()
+        {
+            (
+                service_contract
+                    .covariates()
+                    .iter()
+                    .map(|d| d.key().to_owned())
+                    .collect(),
+                service_contract.resolve_covariates(),
+            )
+        } else {
+            (self.covariate_keys, self.covariate_profile)
+        };
+        let cov_keys: Vec<_> = keys
             .iter()
             .map(String::as_str)
             .chain(judges.keys())
             .collect();
-        let profile = self.covariate_profile.extended(judges.covariates());
-        let spec_path = self
-            .spec_resolver
-            .as_ref()
-            .and_then(|resolver| resolver.write(&spec, &cov_keys, &profile).ok());
+        let profile = profile.extended(judges.covariates());
+        spec.covariates = profile.entries().iter().cloned().collect();
+        let spec_path = self.spec_resolver.as_ref().map(|resolver| {
+            resolver
+                .write(&spec, &cov_keys, &profile)
+                .expect("write measured baseline")
+        });
 
         render_output(
             &self.service_contract_id,
@@ -365,7 +400,7 @@ fn build_per_criterion(
     judgements: &[NormativeJudgement],
 ) -> Option<BTreeMap<String, CriterionStatistics>> {
     let per = result.criteria_counts().per_criterion();
-    if per.len() <= 1 && judgements.is_empty() {
+    if per.is_empty() {
         return None;
     }
     let map = per
@@ -1161,7 +1196,16 @@ mod tests {
         assert_eq!(result.judgements().len(), 0);
         // A single empirical criterion also emits no per-criterion block —
         // the aggregate figures already describe it.
-        assert!(result.spec().statistics.per_criterion.is_none());
+        assert!(
+            result
+                .spec()
+                .statistics
+                .per_criterion
+                .as_ref()
+                .unwrap()
+                .values()
+                .all(|c| c.normative_judgement.is_none())
+        );
     }
 
     #[test]
