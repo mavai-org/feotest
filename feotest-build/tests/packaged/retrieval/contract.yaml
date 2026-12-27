@@ -1,0 +1,11 @@
+format: mavai-contract/1
+contract: gallery-retrieval
+service: catalogue
+transforms: {reply: json}
+criteria:
+  - {name: supported-answer, threshold: 0.9, judge: grounded}
+inputs:
+  - input: "When does the gallery open?"
+    expected: {in: reply, path: "$.answer", judge: equivalent, rubric: "Opening time is 10 am."}
+  - input: "When is entry free?"
+    expected: {in: reply, path: "$.answer", judge: equivalent, rubric: "Entry is free on Tuesdays."}

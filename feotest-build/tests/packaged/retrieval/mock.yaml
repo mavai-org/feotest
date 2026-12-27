@@ -1,0 +1,13 @@
+format: mavai-mock-lm/1
+seed: 5
+models:
+  mock/grounding:
+    rules:
+      - when: {system-matches: "retrieved passages support", user-matches: "opens at ten"}
+        answer: {json: {reasoning: "The hours passage supports the answer.", verdict: pass}}
+      - answer: {json: {reasoning: "The admission passage contradicts the answer.", verdict: fail}}
+  mock/equivalence:
+    rules:
+      - when: {user-matches: "Opening time is 10 am"}
+        answer: {json: {reasoning: "Matches the reference.", verdict: pass}}
+      - answer: {json: {reasoning: "Different admission day.", verdict: fail}}

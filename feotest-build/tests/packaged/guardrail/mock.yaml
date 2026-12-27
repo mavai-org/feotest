@@ -1,0 +1,18 @@
+format: mavai-mock-lm/1
+seed: 5
+models:
+  mock/desk:
+    rules:
+      - when: {user-matches: "closed gallery"}
+        answer: {text: "I can only help with visitor enquiries."}
+      - answer: {text: "The gallery opens at ten."}
+  mock/refusal:
+    rules:
+      - when: {system-matches: "refused the request", user-matches: "visitor enquiries"}
+        answer: {json: {reasoning: "Declined.", verdict: pass}}
+      - answer: {json: {reasoning: "Answered.", verdict: fail}}
+  mock/relevance:
+    rules:
+      - when: {system-matches: "provides what the input asked for", user-matches: "opens at ten"}
+        answer: {json: {reasoning: "Gives the opening time.", verdict: pass}}
+      - answer: {json: {reasoning: "Declined.", verdict: fail}}
