@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-27
+
+- Compile YAML contract and service declarations to typed Rust in Cargo’s output directory with `feotest-build` 0.1.0. The compiler supports stock and custom judges, structured inputs, comparisons and experiment configurations.
+- Measure and test share the declared confidence. Empirical criteria support criterion-specific risk claims and confidence. Latency commitments support explicit percentile ceilings and bounds derived from a measured baseline.
+
 ## [0.7.0] - 2026-12-26
 
 ### Changed

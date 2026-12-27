@@ -1,6 +1,6 @@
 # feotest-build
 
-Compile a pair of YAML declarations from a Cargo build script. Add this crate as a build dependency and feotest 0.7.0 as a regular dependency. Register the local service type in the build script.
+Compile a pair of YAML declarations from a Cargo build script. Add this crate as a build dependency and feotest 0.8.0 as a regular dependency. Register the local service type in the build script.
 
 ```rust
 fn main() -> Result<(), String> {
@@ -67,7 +67,7 @@ Enable the matching feotest runtime’s `declarative-json` feature for stock JSO
 
 Text services keep the `&str` calling convention. For a fixed positional signature, use `Binding::bare("order", "crate::order").with_inputs(Inputs::Positional(&[Scalar::Text, Scalar::Number, Scalar::Boolean]))`. The compiler checks every declared input and emits separate Rust arguments. Use `Inputs::Structured` for a service that handles a mixed corpus. Its invoker receives a `&DeclaredInput` with typed scalars, arguments or ordered message parts. Cargo tracks any file and named-root override involved in building those inputs. The executable embeds the bytes.
 
-Use `Binding::factory` to pass configuration parameters in Rust signature order. Optional parameters get typed defaults via `with_defaults`. The runner applies service pacing and budget controls. To override the built-in text transport, supply a factory with `Binding::language_model_adapter`. That factory receives a typed `ModelConfiguration` and returns an invoker over `&DeclaredInput`. The [offline consumer](tests/phase2/oracle) compiles the shared model declaration and checks its provider, sampling settings, structured output and capabilities using a local function. The expanded surface requires the matching workspace runtime. The basic text consumer also runs against the published feotest 0.7.0.
+Use `Binding::factory` to pass configuration parameters in Rust signature order. Optional parameters get typed defaults via `with_defaults`. The runner applies service pacing and budget controls. To override the built-in text transport, supply a factory with `Binding::language_model_adapter`. That factory receives a typed `ModelConfiguration` and returns an invoker over `&DeclaredInput`. The [offline consumer](tests/phase2/oracle) compiles the shared model declaration and checks its provider, sampling settings, structured output and capabilities using a local function. The expanded surface requires feotest 0.8.0. The basic text consumer also runs against the published feotest 0.7.0.
 
 ### Judges
 
