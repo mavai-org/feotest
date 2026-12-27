@@ -492,8 +492,6 @@ does not choose it for you.
 
 ## Part 5: Service contracts in depth
 
-You can also declare a contract and its services in YAML. A Cargo build script uses `feotest-build` to bind local Rust functions and generate a typed contract in `OUT_DIR`. For the build script, supported declarations and examples, see the [compiler guide](../feotest-build/README.md).
-
 ### How a contract is evaluated
 
 You never invoke a contract yourself — the execution engine does. For each sample it cycles to the next input, times a call to `invoke`, and judges the raw response against every criterion. The per-criterion results are tallied separately, and the sample counts as a **composite success** only when every criterion passed. Warm-up, input cycling, budget enforcement, pacing, and early termination are all applied around this loop.
@@ -779,6 +777,10 @@ sample count that would support it — never a verdict.
 
 ---
 
+### Declaring a contract in YAML
+
+You can also declare a contract and its services in YAML. A Cargo build script uses `feotest-build` to bind local Rust functions and generate a typed contract in `OUT_DIR`. For the build script, supported declarations and examples, see the [compiler guide](../feotest-build/README.md).
+
 ## Part 6: Experiments
 
 ### Measure
@@ -791,7 +793,7 @@ See [Part 2](#step-2-measure) for a full example.
 
 #### Normative judgement at experiment time
 
-When the measured contract declares normative criteria (`Criterion::meeting().pass_rate(..)`), the measure experiment judges each one against its stipulated threshold using the run's own samples: the criterion is **met** when its success count demonstrates the stipulation by `compliance/exact-binomial` at 95% confidence (equivalently, when the one-sided Clopper–Pearson lower bound of its observed rate clears it), **failed** when it does not, and **unsupportable** when the run's sample count cannot demonstrate the stipulated threshold at that confidence even with a perfect observation (the output states the feasible minimum sample count). Empirical criteria are never judged at experiment time — their bar does not exist until a baseline supplies it.
+When the measured contract declares normative criteria (`Criterion::meeting().pass_rate(..)`), the measure experiment judges each one against its stipulated threshold using the run's own samples: the criterion is **met** when its success count demonstrates the stipulation by `compliance/exact-binomial` at the contract’s declared confidence (95% by default) (equivalently, when the one-sided Clopper–Pearson lower bound of its observed rate clears it), **failed** when it does not, and **unsupportable** when the run's sample count cannot demonstrate the stipulated threshold at that confidence even with a perfect observation (the output states the feasible minimum sample count). Empirical criteria are never judged at experiment time — their bar does not exist until a baseline supplies it.
 
 The judgement is rendered in the experiment's console output alongside the measured characterisation, and recorded per criterion in the baseline spec's `normativeJudgement` block (state, stipulated threshold, confidence). It states a relation to the stipulation, nothing more: a failed judgement at measure time can be entirely expected — an aspirational bar measured mid-development, a fresh configuration characterised before tuning.
 
