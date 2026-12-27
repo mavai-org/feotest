@@ -466,10 +466,8 @@ mod tests {
 
     #[test]
     fn exploration_names_match_the_family_oracle() {
-        let corpus: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../tests/conformance/interchange/naming-explore-stem.yaml"
-        ))
-        .unwrap();
+        let corpus: serde_json::Value =
+            serde_yaml::from_str(include_str!("../../oracle/naming-explore-stem.yaml")).unwrap();
         for row in corpus["bound"].as_array().unwrap() {
             assert_eq!(
                 bound(row["stem"].as_str().unwrap()),
