@@ -1,0 +1,10 @@
+format: mavai-contract/1
+contract: measured-echo
+service: greeter
+criteria:
+  - name: normative
+    threshold: 0.8
+    contains: a
+  - name: empirical
+    contains: b
+inputs: [a, b]
