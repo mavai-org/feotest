@@ -78,6 +78,11 @@ pub trait ServiceContract: Send + Sync {
         config
     }
 
+    /// Default confidence for functional decisions under a fixed sample count.
+    fn test_confidence(&self) -> f64 {
+        crate::statistics::defaults::DEFAULT_CONFIDENCE
+    }
+
     /// Statistical intent authored in the declaration.
     fn test_intent(&self) -> crate::statistics::rules::TestIntent {
         crate::statistics::rules::TestIntent::Verification

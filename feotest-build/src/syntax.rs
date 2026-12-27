@@ -10,10 +10,26 @@ pub struct Contract {
     pub id: String,
     pub service: String,
     pub inputs: Vec<Input>,
+    pub confidence: Option<f64>,
+    pub latency: Option<Latency>,
     pub intent: Option<String>,
     pub criteria: Vec<serde_json::Value>,
     #[serde(default)]
     pub transforms: std::collections::BTreeMap<String, String>,
+}
+
+/// The grammar and semantic passes have already checked the two exclusive shapes.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Latency {
+    pub empirical: Option<Vec<String>>,
+    pub p50: Option<u64>,
+    pub p90: Option<u64>,
+    pub p95: Option<u64>,
+    pub p99: Option<u64>,
+    pub confidence: Option<f64>,
+    pub threshold_origin: Option<String>,
+    pub contract_ref: Option<String>,
 }
 
 #[derive(Deserialize)]

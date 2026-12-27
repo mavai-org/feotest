@@ -26,6 +26,7 @@ fn sample_at(temperature: f64) -> impl Fn(&str, &mut Cost) -> Result<String, Inv
     }
 }
 mod native;
+mod risk;
 mod compiled {
     include!(concat!(env!("OUT_DIR"), "/feotest_contract.rs"));
 }
@@ -36,6 +37,7 @@ fn echo(text: &str, _: &mut Cost) -> Result<String, InvokeError> {
 
 fn main() {
     let directory = std::env::args_os().nth(1).expect("baseline directory");
+    risk::verify(std::path::Path::new(&directory));
     let root = std::path::Path::new(&directory).join("experiments");
     assert_eq!(experiments::Contract::new().id(), "shopping-basket");
     assert_eq!(experiments::inputs().len(), 5);

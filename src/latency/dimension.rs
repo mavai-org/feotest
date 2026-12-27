@@ -302,6 +302,12 @@ fn status_of(judgement: &LatencyJudgement) -> EvaluationStatus {
 #[serde(rename_all = "camelCase")]
 // mavai-ref: JVI-ZCSHQ5K — do not remove (resolves in mavai-orchestrator)
 pub struct LatencyDimension {
+    /// Authored source of the latency requirement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold_origin: Option<crate::model::ThresholdOrigin>,
+    /// Document cited for the latency requirement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contract_ref: Option<&'static str>,
     mode: EnforcementMode,
     #[serde(serialize_with = "serialize_observed_percentiles")]
     observed_percentiles: Vec<(Percentile, Duration)>,
@@ -375,6 +381,8 @@ impl LatencyDimension {
     ) -> Self {
         let verdict = structural_composite(evaluations.iter().map(|e| e.verdict));
         Self {
+            threshold_origin: None,
+            contract_ref: None,
             mode,
             observed_percentiles,
             evaluations,

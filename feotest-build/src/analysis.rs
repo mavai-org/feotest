@@ -17,6 +17,8 @@ pub struct CheckedContract {
     id: String,
     inputs: inputs::Corpus,
     smoke: bool,
+    confidence: Option<f64>,
+    latency: Option<syn::ImplItemFn>,
     experiments: experiments::Plan,
     service: Resolved,
     criteria: criteria::Criteria,
@@ -80,6 +82,10 @@ pub fn check(
     )
     .map_err(Diagnostic::Contract)?;
     Ok(CheckedContract {
+        confidence: declaration.confidence,
+        latency: declaration
+            .latency
+            .map(|l| rust::latency_method(l, declaration.confidence)),
         id: declaration.id,
         inputs,
         experiments,

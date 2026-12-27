@@ -5,7 +5,7 @@
 //! judge the run against each stipulated threshold: the per-criterion
 //! tallies, the run's own sample count, and a threshold whose validity does
 //! not depend on any baseline. Each normative criterion is judged by
-//! `compliance/exact-binomial` at the framework's default confidence — its
+//! `compliance/exact-binomial` at the contract's confidence — its
 //! success count against the smallest count that demonstrates the stipulated
 //! threshold (equivalently, the one-sided Clopper–Pearson lower bound of its
 //! observed rate against the stipulation). Empirical criteria are never
@@ -24,8 +24,8 @@ use std::fmt;
 use crate::criteria::{CriteriaCounts, CriterionTarget};
 use crate::spec::baseline::{NormativeJudgementBlock, NormativeJudgementState};
 use crate::statistics::decision::{Verdict, evaluate_compliance};
+use crate::statistics::feasibility;
 use crate::statistics::types::ConfidenceLevel;
-use crate::statistics::{defaults, feasibility};
 
 /// The three-valued state of one normative judgement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,14 +160,17 @@ impl fmt::Display for NormativeJudgement {
 /// empirical or zero-failures targets yield no judgement — by definition,
 /// their bar does not exist at experiment time.
 // mavai-ref: JVI-305FCX1 — do not remove (resolves in mavai-orchestrator)
-pub fn judge_normative_criteria(
+pub(super) fn judge_normative_criteria(
     targets: &[(&str, &CriterionTarget)],
     counts: &CriteriaCounts,
+    confidence: ConfidenceLevel,
 ) -> Vec<NormativeJudgement> {
     targets
         .iter()
         .filter_map(|(name, target)| match target {
-            CriterionTarget::NormativeRate(rate) => Some(judge_criterion(name, *rate, counts)),
+            CriterionTarget::NormativeRate(rate) => {
+                Some(judge_criterion(name, *rate, counts, confidence))
+            }
             CriterionTarget::EmpiricalRate | CriterionTarget::ZeroFailures => None,
         })
         .collect()
@@ -177,8 +180,12 @@ pub fn judge_normative_criteria(
 /// unsupportable when no outcome of the tally's size can demonstrate the
 /// stipulated threshold, otherwise met or failed by whether this run's count
 /// demonstrates it.
-fn judge_criterion(name: &str, stipulated: f64, counts: &CriteriaCounts) -> NormativeJudgement {
-    let confidence = ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE);
+fn judge_criterion(
+    name: &str,
+    stipulated: f64,
+    counts: &CriteriaCounts,
+    confidence: ConfidenceLevel,
+) -> NormativeJudgement {
     let alpha = confidence.alpha();
     let (pass, total) = counts
         .get(name)
@@ -224,6 +231,7 @@ mod tests {
     use crate::criteria::CriterionSampleResult;
     use crate::criteria::TrialPosition;
     use crate::model::ContractViolation;
+    use crate::statistics::defaults;
 
     const TRIAL: TrialPosition = TrialPosition {
         trial: 0,
@@ -251,7 +259,11 @@ mod tests {
     fn clearing_the_stipulation_is_met() {
         let counts = counts_of("c", 100, 0);
         let target = CriterionTarget::NormativeRate(0.5);
-        let judgements = judge_normative_criteria(&[("c", &target)], &counts);
+        let judgements = judge_normative_criteria(
+            &[("c", &target)],
+            &counts,
+            ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
+        );
         assert_eq!(judgements.len(), 1);
         assert_eq!(judgements[0].state(), JudgementState::Met);
         assert!(judgements[0].lower_bound().unwrap() >= 0.5);
@@ -261,7 +273,11 @@ mod tests {
     fn not_clearing_the_stipulation_is_failed() {
         let counts = counts_of("c", 60, 40);
         let target = CriterionTarget::NormativeRate(0.9);
-        let judgements = judge_normative_criteria(&[("c", &target)], &counts);
+        let judgements = judge_normative_criteria(
+            &[("c", &target)],
+            &counts,
+            ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
+        );
         assert_eq!(judgements[0].state(), JudgementState::Failed);
         assert!((judgements[0].observed_rate().unwrap() - 0.6).abs() < 1e-12);
         assert!(judgements[0].lower_bound().unwrap() < 0.9);
@@ -271,7 +287,11 @@ mod tests {
     fn undersized_run_is_unsupportable_with_feasible_minimum() {
         let counts = counts_of("c", 10, 0);
         let target = CriterionTarget::NormativeRate(0.99);
-        let judgements = judge_normative_criteria(&[("c", &target)], &counts);
+        let judgements = judge_normative_criteria(
+            &[("c", &target)],
+            &counts,
+            ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
+        );
         let JudgementState::Unsupportable {
             feasible_minimum_samples,
         } = judgements[0].state()
@@ -286,8 +306,11 @@ mod tests {
         let counts = counts_of("e", 10, 0);
         let empirical = CriterionTarget::EmpiricalRate;
         let observational = CriterionTarget::ZeroFailures;
-        let judgements =
-            judge_normative_criteria(&[("e", &empirical), ("z", &observational)], &counts);
+        let judgements = judge_normative_criteria(
+            &[("e", &empirical), ("z", &observational)],
+            &counts,
+            ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
+        );
         assert_eq!(judgements.len(), 0);
     }
 
@@ -295,7 +318,11 @@ mod tests {
     fn judgement_confidence_is_the_framework_default() {
         let counts = counts_of("c", 100, 0);
         let target = CriterionTarget::NormativeRate(0.5);
-        let judgements = judge_normative_criteria(&[("c", &target)], &counts);
+        let judgements = judge_normative_criteria(
+            &[("c", &target)],
+            &counts,
+            ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
+        );
         assert!((judgements[0].confidence() - defaults::DEFAULT_CONFIDENCE).abs() < 1e-12);
     }
 
@@ -303,7 +330,11 @@ mod tests {
     fn unseen_criterion_is_unsupportable() {
         let counts = CriteriaCounts::new();
         let target = CriterionTarget::NormativeRate(0.9);
-        let judgements = judge_normative_criteria(&[("missing", &target)], &counts);
+        let judgements = judge_normative_criteria(
+            &[("missing", &target)],
+            &counts,
+            ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
+        );
         assert!(matches!(
             judgements[0].state(),
             JudgementState::Unsupportable { .. }
@@ -316,7 +347,11 @@ mod tests {
     fn spec_block_carries_state_threshold_and_confidence() {
         let counts = counts_of("c", 60, 40);
         let target = CriterionTarget::NormativeRate(0.9);
-        let judgements = judge_normative_criteria(&[("c", &target)], &counts);
+        let judgements = judge_normative_criteria(
+            &[("c", &target)],
+            &counts,
+            ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
+        );
         let block = judgements[0].to_spec_block();
         assert_eq!(block.state, NormativeJudgementState::Failed);
         assert!((block.stipulated_threshold - 0.9).abs() < 1e-12);
@@ -328,7 +363,11 @@ mod tests {
     fn unsupportable_spec_block_carries_feasible_minimum() {
         let counts = counts_of("c", 5, 0);
         let target = CriterionTarget::NormativeRate(0.99);
-        let judgements = judge_normative_criteria(&[("c", &target)], &counts);
+        let judgements = judge_normative_criteria(
+            &[("c", &target)],
+            &counts,
+            ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
+        );
         let block = judgements[0].to_spec_block();
         assert_eq!(block.state, NormativeJudgementState::Unsupportable);
         assert!(block.feasible_minimum_samples.unwrap() > 5);
@@ -338,7 +377,11 @@ mod tests {
     fn display_wording_relates_to_the_stipulation() {
         let counts = counts_of("c", 60, 40);
         let target = CriterionTarget::NormativeRate(0.9);
-        let judgements = judge_normative_criteria(&[("c", &target)], &counts);
+        let judgements = judge_normative_criteria(
+            &[("c", &target)],
+            &counts,
+            ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
+        );
         let rendered = judgements[0].to_string();
         assert!(rendered.contains("FAILED"));
         assert!(rendered.contains("does not clear the stipulated threshold 0.9"));
@@ -351,7 +394,11 @@ mod tests {
     fn display_states_the_feasible_minimum_when_unsupportable() {
         let counts = counts_of("c", 10, 0);
         let target = CriterionTarget::NormativeRate(0.99);
-        let judgements = judge_normative_criteria(&[("c", &target)], &counts);
+        let judgements = judge_normative_criteria(
+            &[("c", &target)],
+            &counts,
+            ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
+        );
         let rendered = judgements[0].to_string();
         assert!(rendered.contains("UNSUPPORTABLE"));
         assert!(rendered.contains("feasible minimum"));

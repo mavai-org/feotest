@@ -59,7 +59,7 @@ impl ProbabilisticTest {
 pub struct ContractTest<'a, C: ServiceContract> {
     contract: C,
     inputs: Option<&'a [C::Input]>,
-    approach: ThresholdApproach,
+    approach: Option<ThresholdApproach>,
     intent: TestIntent,
     threshold_origin: ThresholdOrigin,
     contract_ref: Option<String>,
@@ -84,7 +84,7 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
         Self {
             contract,
             inputs: None,
-            approach: DEFAULT_APPROACH,
+            approach: None,
             intent: TestIntent::Verification,
             threshold_origin: ThresholdOrigin::Empirical,
             contract_ref: None,
@@ -116,7 +116,7 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
     /// Sets the sampling plan and how the success-rate threshold is derived.
     #[must_use]
     pub const fn approach(mut self, approach: ThresholdApproach) -> Self {
-        self.approach = approach;
+        self.approach = Some(approach);
         self
     }
 
@@ -124,10 +124,10 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
     /// floor — each criterion's own target still decides its verdict.
     #[must_use]
     pub const fn samples(mut self, samples: u32) -> Self {
-        self.approach = ThresholdApproach::ThresholdFirst {
+        self.approach = Some(ThresholdApproach::ThresholdFirst {
             samples,
             min_pass_rate: 0.0,
-        };
+        });
         self
     }
 
@@ -285,8 +285,9 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
             .expect("a probabilistic test requires inputs — call .inputs(...)");
 
         let spec_resolver = self.resolve_spec_resolver();
-        let criteria = AssessmentCriteria {
-            approach: self.approach.clone(),
+        let mut criteria = AssessmentCriteria {
+            implicit_samples: self.approach.is_none(),
+            approach: self.approach.clone().unwrap_or(DEFAULT_APPROACH),
             intent: if self.intent == TestIntent::Smoke {
                 TestIntent::Smoke
             } else {
@@ -295,9 +296,7 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
             threshold_origin: self.threshold_origin,
             contract_ref: self.contract_ref,
             latency: LatencyConfig {
-                baseline_confidence: self
-                    .baseline_latency_confidence
-                    .unwrap_or(crate::latency::DEFAULT_LATENCY_CONFIDENCE),
+                baseline_confidence: self.baseline_latency_confidence,
             },
             fail_on_expired_baseline: self.fail_on_expired_baseline,
 
@@ -327,7 +326,7 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
             })
         };
         let result =
-            runner::execute_contract(&self.contract, inputs, &criteria, baseline, configure);
+            runner::execute_contract(&self.contract, inputs, &mut criteria, baseline, configure);
 
         crate::reporting::ConsoleRenderer::new().print_verdict(result.verdict_record());
         if self.transparent_stats {
@@ -354,7 +353,10 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
         if self.baseline_spec.is_some() {
             return None;
         }
-        let needs_baseline = !matches!(self.approach, ThresholdApproach::ThresholdFirst { .. });
+        let needs_baseline = !matches!(
+            self.approach,
+            None | Some(ThresholdApproach::ThresholdFirst { .. })
+        );
         let has_covariates = self.covariate_context.is_some();
         let explicit_location = self.baseline_path.is_some() || self.baseline_dir.is_some();
         if !needs_baseline && !has_covariates && !explicit_location {

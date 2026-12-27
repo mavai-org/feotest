@@ -8,6 +8,14 @@ impl CheckedContract {
         source
     }
 
+    fn confidence_method(&self) -> Option<syn::ImplItemFn> {
+        self.confidence.map(|value| {
+            syn::parse_quote!(
+                fn test_confidence(&self) -> f64 {#value}
+            )
+        })
+    }
+
     pub(super) fn contract_rust(
         &self,
         service: &crate::bindings::Resolved,
@@ -20,6 +28,8 @@ impl CheckedContract {
             smoke,
             ..
         } = self;
+        let confidence = self.confidence_method();
+        let latency = &self.latency;
         let judged = criteria.judged();
         let criteria = criteria.rust();
         let super::inputs::Corpus {
@@ -91,6 +101,8 @@ impl CheckedContract {
                 type Input = #input_type;
                 #key
                 #judged_input
+                #confidence
+                #latency
                 #intent
                 #controls
                 type Output = ::std::string::String;
@@ -114,6 +126,57 @@ impl CheckedContract {
             }
         }
     }
+}
+
+pub(super) fn latency_method(
+    latency: crate::syntax::Latency,
+    default: Option<f64>,
+) -> syn::ImplItemFn {
+    let empirical = latency.empirical.is_some();
+    let mut criterion: syn::Expr = if let Some(percentiles) = latency.empirical {
+        let names = percentiles
+            .iter()
+            .map(|p| quote::format_ident!("{}", p.to_ascii_uppercase()));
+        syn::parse_quote!(LatencyCriterion::empirical() #(.against_baseline(Percentile::#names))*)
+    } else {
+        let bounds = [
+            ("P50", latency.p50),
+            ("P90", latency.p90),
+            ("P95", latency.p95),
+            ("P99", latency.p99),
+        ];
+        let ceilings = bounds.into_iter().filter_map(|(name, ms)| {
+            let ms = ms?;
+            let name = quote::format_ident!("{name}");
+            Some(
+                quote::quote!(.at_most(Percentile::#name, ::std::time::Duration::from_millis(#ms))),
+            )
+        });
+        syn::parse_quote!(LatencyCriterion::meeting() #(#ceilings)*)
+    };
+    if let Some(value) = latency.confidence.or(default) {
+        criterion = if empirical {
+            syn::parse_quote!(#criterion.with_baseline_confidence(#value))
+        } else {
+            syn::parse_quote!(#criterion.confidence(#value))
+        };
+    }
+    if let Some(origin) = latency.threshold_origin {
+        let variant = match origin.as_str() {
+            "slo" => quote::format_ident!("Slo"),
+            "sla" => quote::format_ident!("Sla"),
+            "policy" => quote::format_ident!("Policy"),
+            _ => unreachable!("schema-validated origin"),
+        };
+        criterion = syn::parse_quote!(#criterion.with_threshold_origin(::feotest::model::ThresholdOrigin::#variant));
+    }
+    if let Some(reference) = latency.contract_ref {
+        criterion = syn::parse_quote!(#criterion.with_contract_ref(#reference));
+    }
+    syn::parse_quote!(fn latency(&self) -> Option<::feotest::latency::LatencyCriterion> {
+        use ::feotest::latency::{LatencyCriterion, Percentile};
+        Some(#criterion)
+    })
 }
 
 struct ServiceBinding {
