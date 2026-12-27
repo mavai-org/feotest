@@ -41,6 +41,7 @@ fn placeholders(template: &str) -> Result<BTreeSet<&str>> {
 }
 
 fn judge_configuration(config: &Value) -> Result {
+    model_capabilities(config)?;
     if let Some(stock) = config["system-prompt"]["stock"].as_str() {
         if !matches!(
             stock,

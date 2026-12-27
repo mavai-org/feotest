@@ -26,8 +26,7 @@ const FINGERPRINT_LENGTH: usize = 12;
 /// # Panics
 ///
 /// Panics if the configuration holds a number with no canonical text here:
-/// one that is not finite, or a fraction outside `[1e-6, 1e21)`. No
-/// configuration key takes such a value.
+/// one that is not finite.
 #[must_use]
 pub fn fingerprint_of(configuration: &Value) -> String {
     let digest = Sha256::digest(canonical_text(configuration).as_bytes());
@@ -106,14 +105,7 @@ fn canonical_number(number: &serde_json::Number) -> String {
 /// A float's shortest text, an integral value without its fraction.
 fn canonical_float(value: f64) -> String {
     assert!(value.is_finite(), "no canonical text for {value}");
-    let magnitude = value.abs();
-    assert!(
-        magnitude == 0.0 || (1e-6..1e21).contains(&magnitude),
-        "no canonical text for {value}: no configuration key takes such a value"
-    );
-    // Rust's Display writes the shortest text that reads back as the same
-    // value, with no exponent, and an integral value with no fraction.
-    format!("{value}")
+    ryu_js::Buffer::new().format_finite(value).to_owned()
 }
 
 #[cfg(test)]
@@ -137,9 +129,10 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "no canonical text")]
-    fn a_tiny_fraction_has_no_canonical_text_here() {
-        let _ = canonical_float(1e-9);
+    fn scientific_notation_uses_ecmascript_exponents() {
+        assert_eq!(canonical_float(1e-7), "1e-7");
+        assert_eq!(canonical_float(1e21), "1e+21");
+        assert_eq!(canonical_float(-0.0), "0");
     }
 
     #[test]

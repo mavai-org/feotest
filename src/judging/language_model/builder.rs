@@ -179,9 +179,15 @@ pub struct LanguageModelJudgeBuilder {
     top_p: Option<f64>,
     max_tokens: u32,
     deadline: Duration,
+    capabilities: Option<Vec<String>>,
+    prompt_caching: Option<bool>,
+    adaptive_thinking: Option<bool>,
     retry: Option<RetryPolicy>,
     pacing: Option<PacingConfig>,
     token_budget: Option<u64>,
+    time_budget: Option<Duration>,
+    evaluates_partial: bool,
+    token_charge: Option<u64>,
 }
 
 impl LanguageModelJudgeBuilder {
@@ -197,10 +203,67 @@ impl LanguageModelJudgeBuilder {
             top_p: None,
             max_tokens: DEFAULT_MAX_TOKENS,
             deadline: DEFAULT_DEADLINE,
+            capabilities: None,
+            prompt_caching: None,
+            adaptive_thinking: None,
             retry: None,
             pacing: None,
             token_budget: None,
+            time_budget: None,
+            evaluates_partial: false,
+            token_charge: None,
         }
+    }
+
+    /// Set a wall-clock budget starting at the first judgement in the run.
+    #[must_use]
+    pub const fn time_budget(mut self, limit: Duration) -> Self {
+        self.time_budget = Some(limit);
+        self
+    }
+    /// Evaluate completed trials when this judge's budget is exhausted.
+    #[must_use]
+    pub const fn evaluate_partial(mut self) -> Self {
+        self.evaluates_partial = true;
+        self
+    }
+    /// Add a fixed token charge to the reported usage of each judged sample.
+    #[must_use]
+    pub const fn token_charge(mut self, n: u64) -> Self {
+        self.token_charge = Some(n);
+        self
+    }
+
+    /// The declared capability set, independent of authored order.
+    #[must_use]
+    pub fn capabilities(
+        mut self,
+        names: &[crate::service_contract::model_configuration::Capability],
+    ) -> Self {
+        let mut caps: Vec<_> = names.iter().map(|s| s.as_str().to_owned()).collect();
+        caps.sort();
+        caps.dedup();
+        self.capabilities = Some(caps);
+        self
+    }
+    /// Apply the declared prompt cache setting to the system instruction.
+    #[must_use]
+    pub const fn prompt_caching(mut self, enabled: bool) -> Self {
+        self.prompt_caching = Some(enabled);
+        self
+    }
+    /// Request adaptive thinking from Anthropic.
+    #[must_use]
+    pub const fn adaptive_thinking(mut self) -> Self {
+        self.adaptive_thinking = Some(true);
+        self
+    }
+
+    /// Declare the explicit `none` thinking setting in the judge's identity.
+    #[must_use]
+    pub const fn without_thinking(mut self) -> Self {
+        self.adaptive_thinking = Some(false);
+        self
     }
 
     /// The provider; unset, any endpoint that speaks the chat-completions
@@ -401,6 +464,8 @@ impl LanguageModelJudgeBuilder {
             template,
             stock,
             sampling: Sampling {
+                caching: self.prompt_caching.unwrap_or(false),
+                thinking: self.adaptive_thinking.unwrap_or(false),
                 temperature: self.temperature,
                 top_p: self.top_p,
                 max_tokens: self.max_tokens,
@@ -413,6 +478,9 @@ impl LanguageModelJudgeBuilder {
                     .map_or(0, PacingConfig::effective_delay_ms),
             ),
             token_budget: self.token_budget,
+            time_budget: self.time_budget,
+            evaluates_partial: self.evaluates_partial,
+            token_charge: self.token_charge,
             schema: serde_json::from_str(JUDGEMENT_SCHEMA).expect("the bundled schema is JSON"),
             agent: ureq::AgentBuilder::new().timeout(self.deadline).build(),
             answered: AtomicBool::new(false),
@@ -471,6 +539,18 @@ impl LanguageModelJudgeBuilder {
             Some(template) => content.insert("request-template".to_owned(), json!(template.text())),
             None => content.insert("request-layout".to_owned(), json!(REQUEST_LAYOUT_VERSION)),
         };
+        if let Some(caps) = &self.capabilities {
+            content.insert("capabilities".into(), json!(caps));
+        }
+        if let Some(caching) = self.prompt_caching {
+            content.insert("prompt-caching".into(), json!(caching));
+        }
+        if let Some(enabled) = self.adaptive_thinking {
+            content.insert(
+                "thinking".into(),
+                json!(if enabled { "adaptive" } else { "none" }),
+            );
+        }
         Value::Object(content)
     }
 }

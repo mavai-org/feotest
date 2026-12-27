@@ -23,7 +23,7 @@ use serde::Serialize;
 
 use crate::controls::{ExecutionConfig, TokenRecorder};
 use crate::experiment::engine::{
-    ContractExecutionResult, ExecutionEngine, judge_budgets, sample_contract,
+    ContractExecutionResult, ExecutionEngine, judge_limits, sample_contract,
 };
 use crate::service_contract::{ServiceContract, require_judged_input};
 use crate::spec::optimization::{OptimizationSpec, OptimizeSpecWriter};
@@ -315,12 +315,12 @@ where
             let mut projections = Vec::new();
             let mut sample_idx: u32 = 0;
 
-            let result = ExecutionEngine::run_contract(
+            let result = ExecutionEngine::run_with_limits(
                 &config,
                 self.inputs,
                 &recorder,
                 crate::controls::run::current(),
-                &judge_budgets(&criteria),
+                &judge_limits(&criteria),
                 |input: &T::Input| {
                     let evaluation = sample_contract(&service_contract, &criteria, input)?;
                     projections.push(build_projection(

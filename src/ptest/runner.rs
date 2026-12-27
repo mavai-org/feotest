@@ -13,7 +13,7 @@ use std::sync::Arc;
 use crate::controls::{ExecutionConfig, TokenRecorder};
 use crate::criteria::{Criteria, CriterionCounts, CriterionTarget};
 use crate::experiment::{
-    ContractExecutionResult, ExecutionEngine, SampleAbort, judge_budgets, sample_contract,
+    ContractExecutionResult, ExecutionEngine, SampleAbort, judge_limits, sample_contract,
 };
 use crate::judging::{Judge, JudgeDefect};
 use crate::latency::{
@@ -900,7 +900,9 @@ fn build_criterion_rows<O: 'static>(
                     .criterion_tallies
                     .iter()
                     .find(|tally| tally.criterion_name == name),
-                normative_origin,
+                normative_origin: contract_criteria
+                    .origin_of(name)
+                    .unwrap_or(normative_origin),
                 design: prepared.plan.design,
                 intent: criteria.intent,
                 samples_not_run,
@@ -926,7 +928,7 @@ fn build_criterion_rows<O: 'static>(
 /// configuration unusable. Nothing is then decided.
 fn stopped_by_judge(summary: &ExecutionSummary) -> bool {
     let termination = summary.termination();
-    termination.budget_owner().is_some()
+    (termination.budget_owner().is_some() && termination.on_exhausted() != Some("EVALUATE_PARTIAL"))
         || matches!(termination.reason(), TerminationReason::JudgeDefect)
 }
 
@@ -1094,6 +1096,18 @@ fn apply_budget_exhaustion_policy(
     warnings: &mut Vec<Warning>,
 ) -> Verdict {
     if let Some(judge) = summary.termination().budget_owner() {
+        if summary.termination().on_exhausted() == Some("EVALUATE_PARTIAL")
+            && summary.samples_executed() > 0
+        {
+            warnings.push(Warning::new(
+                "JUDGE_BUDGET_EXHAUSTED",
+                format!(
+                    "judge '{judge}' exhausted its budget; evaluated {} completed samples",
+                    summary.samples_executed()
+                ),
+            ));
+            return verdict;
+        }
         return judge_budget_exhausted(judge, summary, warnings);
     }
     let budget_name = match summary.termination().reason() {
@@ -1165,7 +1179,7 @@ fn judge_budget_exhausted(
     warnings.push(Warning::new(
         "JUDGE_BUDGET_EXHAUSTED",
         format!(
-            "judge '{judge}' exhausted its token budget; completed {}/{} samples; \
+            "judge '{judge}' exhausted its budget; completed {}/{} samples; \
              the verdict is inconclusive, since a judge's budget is never the service's",
             summary.samples_executed(),
             summary.samples_planned()
@@ -1296,12 +1310,12 @@ where
     C::Output: 'static,
 {
     require_judged_input(contract, contract_criteria, inputs);
-    ExecutionEngine::run_contract(
+    ExecutionEngine::run_with_limits(
         config,
         inputs,
         token_recorder,
         crate::controls::run::current(),
-        &judge_budgets(contract_criteria),
+        &judge_limits(contract_criteria),
         |input: &C::Input| sample_contract(contract, contract_criteria, input),
     )
     .map_err(|stopped| match stopped.into_parts() {

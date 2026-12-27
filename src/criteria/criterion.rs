@@ -119,6 +119,8 @@ impl<'a, O> Sample<'a, O> {
 // mavai-ref: JVI-JGG2K8= — do not remove (resolves in mavai-orchestrator)
 // mavai-ref: JVI-K90P6S1 — do not remove (resolves in mavai-orchestrator)
 pub struct Criterion<O> {
+    pub(super) origin: Option<crate::model::ThresholdOrigin>,
+    pub(super) judge_policies: Vec<CheckPolicy>,
     pub(super) deterministic: Vec<(Identity, CheckPolicy)>,
     pub(super) slack: Option<OptionalSlack>,
     name: String,
@@ -132,6 +134,7 @@ pub struct Criterion<O> {
 
 /// What a built criterion is made of, besides its target.
 pub struct Parts<O> {
+    pub(super) judge_policies: Vec<CheckPolicy>,
     pub(super) deterministic: Vec<(Identity, CheckPolicy)>,
     pub(super) slack: Option<OptionalSlack>,
     pub(crate) name: String,
@@ -145,6 +148,7 @@ pub struct Parts<O> {
 impl<O> Criterion<O> {
     pub(crate) fn new(target: CriterionTarget, parts: Parts<O>) -> Self {
         Self {
+            origin: None,
             name: parts.name,
             deterministic: parts.deterministic,
             slack: parts.slack,
@@ -152,9 +156,17 @@ impl<O> Criterion<O> {
             confidence: parts.confidence,
             postconditions: parts.postconditions,
             judges: parts.judges,
+            judge_policies: parts.judge_policies,
             reads_input: parts.reads_input,
             evaluate: parts.evaluate,
         }
+    }
+
+    /// State the provenance of the rate this criterion declares.
+    #[must_use]
+    pub const fn with_threshold_origin(mut self, origin: crate::model::ThresholdOrigin) -> Self {
+        self.origin = Some(origin);
+        self
     }
 
     /// The confidence level this criterion declared for its own decision.

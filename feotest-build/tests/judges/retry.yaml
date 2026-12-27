@@ -1,0 +1,12 @@
+format: mavai-services/1
+services:
+  metered:
+    type: language-model
+    configuration: { system-prompt: "Return the answer.", model: mock/service-metered }
+  instrument:
+    type: language-model-judge
+    configuration:
+      system-prompt: "Assess the response."
+      top-p: 0.0000001
+      capabilities: [response-schema, image-input]
+      retry: {attempts: 3, delay-ms: 0}

@@ -22,6 +22,21 @@ pub enum Capability {
     Thinking,
 }
 
+impl Capability {
+    /// The shared services-format spelling, used in configuration fingerprints.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ImageInput => "image-input",
+            Self::AudioInput => "audio-input",
+            Self::DocumentInput => "document-input",
+            Self::ResponseSchema => "response-schema",
+            Self::PromptCaching => "prompt-caching",
+            Self::Thinking => "thinking",
+        }
+    }
+}
+
 /// Authorised generation settings for one local or provider-backed invoker.
 #[derive(Clone, Debug)]
 pub struct ModelConfiguration {

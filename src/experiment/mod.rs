@@ -15,11 +15,11 @@ mod judgement;
 mod measure;
 mod optimize;
 
-pub(crate) use engine::sample_contract;
 pub use engine::{
     ContractExecutionResult, ExecutionEngine, ExecutionResult, SampleAbort, SampleEvaluation,
     StoppedRun, judge_budgets,
 };
+pub(crate) use engine::{judge_limits, sample_contract};
 pub use explore::{ConfigResult, ExploreExperiment, ExploreResult};
 pub use judgement::{JudgementState, NormativeJudgement};
 pub use measure::MeasureExperiment;

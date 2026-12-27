@@ -599,6 +599,7 @@ impl<O: 'static> MatchingBuild<O> {
             slack: None,
             postconditions: post_names,
             judges: Vec::new(),
+            judge_policies: Vec::new(),
             reads_input: false,
             evaluate,
         };
@@ -613,6 +614,7 @@ struct Described {
     deterministic: Vec<(Identity, CheckPolicy)>,
     names: Vec<String>,
     judges: Vec<Arc<dyn Judge>>,
+    judge_policies: Vec<CheckPolicy>,
     reads_input: bool,
 }
 
@@ -631,7 +633,10 @@ impl Described {
                 self.deterministic
                     .push((policy.identity(check.name()), policy));
             }
-            self.judges.extend(check.judge().cloned());
+            if let Some(judge) = check.judge() {
+                self.judges.push(judge.clone());
+                self.judge_policies.push(check.policy());
+            }
             self.reads_input |= check.reads_input();
         }
     }
@@ -650,6 +655,7 @@ impl Described {
             deterministic: self.deterministic,
             slack,
             judges: self.judges,
+            judge_policies: self.judge_policies,
             reads_input: self.reads_input,
             evaluate,
         }

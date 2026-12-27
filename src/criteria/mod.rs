@@ -172,7 +172,13 @@ impl<O: 'static> Criteria<O> {
                 let skipped = criterion
                     .judges()
                     .iter()
-                    .map(|judge| checks::skipped(judge.as_ref()))
+                    .zip(&criterion.judge_policies)
+                    .filter(|(_, p)| p.applies(Some(input)))
+                    .map(|(judge, p)| {
+                        let mut row = checks::skipped(judge.as_ref());
+                        row.identity = p.identity(judge.name().into());
+                        row
+                    })
                     .collect();
                 let mut result = CriterionSampleResult::of(
                     criterion.name().to_owned(),
@@ -250,6 +256,13 @@ impl<O: 'static> Criteria<O> {
             .iter()
             .find(|c| c.name() == name)
             .map_or(&[], Criterion::judges)
+    }
+
+    pub(crate) fn origin_of(&self, name: &str) -> Option<crate::model::ThresholdOrigin> {
+        self.criteria
+            .iter()
+            .find(|c| c.name() == name)
+            .and_then(|c| c.origin)
     }
 
     /// The confidence level a criterion declared for its own decision, if

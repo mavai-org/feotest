@@ -8,9 +8,48 @@ use sha2::{Digest, Sha256};
 use syn::{Expr, Type, parse_quote};
 
 pub enum Signature {
+    Exchange,
     Text,
     Positional(Vec<Scalar>),
     Structured,
+}
+impl Signature {
+    fn layout(&self) -> (Type, Vec<Type>, Vec<Expr>) {
+        match self {
+            Self::Text => unreachable!("text handled separately"),
+            Self::Exchange => (
+                parse_quote!(::feotest::judging::JudgeRequest),
+                vec![parse_quote!(&::feotest::judging::JudgeRequest)],
+                vec![parse_quote!(&input.value)],
+            ),
+            Self::Structured => (
+                parse_quote!(::feotest::service_contract::declared_input::DeclaredInput),
+                vec![parse_quote!(
+                    &::feotest::service_contract::declared_input::DeclaredInput
+                )],
+                vec![parse_quote!(&input.value)],
+            ),
+            Self::Positional(params) => {
+                let types: Vec<Type> = params
+                    .iter()
+                    .map(|k| match k {
+                        Scalar::Text => parse_quote!(&'static str),
+                        Scalar::Number => parse_quote!(f64),
+                        Scalar::Integer => parse_quote!(i64),
+                        Scalar::Unsigned => parse_quote!(u64),
+                        Scalar::Boolean => parse_quote!(bool),
+                    })
+                    .collect();
+                let args = (0..params.len())
+                    .map(|i| {
+                        let index = syn::Index::from(i);
+                        parse_quote!(input.value.#index)
+                    })
+                    .collect();
+                (parse_quote!((#(#types,)*)), types, args)
+            }
+        }
+    }
 }
 impl From<Inputs<'_>> for Signature {
     fn from(value: Inputs<'_>) -> Self {
@@ -110,8 +149,26 @@ fn structured(v: &Value) -> Result<(Expr, Value), String> {
         key,
     ))
 }
+fn exchange(v: &Value) -> Result<Expr, String> {
+    let input = v["input"]
+        .as_str()
+        .ok_or("judged exchange needs a text input")?;
+    let response = v["response"]
+        .as_str()
+        .ok_or("judged exchange needs a text response")?;
+    let mut request: Expr = parse_quote!(::feotest::judging::JudgeRequest::new(#input,#response));
+    if let Some(rubric) = v["rubric"].as_str() {
+        request = parse_quote!(#request.with_rubric(#rubric));
+    }
+    Ok(request)
+}
 impl Corpus {
-    pub fn bind(inputs: Vec<Input>, signature: &Signature, indexed: bool) -> Result<Self, String> {
+    pub fn bind(
+        inputs: Vec<Input>,
+        signature: &Signature,
+        indexed: bool,
+        judged: bool,
+    ) -> Result<Self, String> {
         let values: Vec<_> = inputs
             .into_iter()
             .map(|i| match i {
@@ -121,7 +178,7 @@ impl Corpus {
         if matches!(signature, Signature::Text) {
             return Self::text(&values, indexed);
         }
-        Self::structured(&values, signature, indexed)
+        Self::structured(&values, signature, indexed, judged)
     }
     fn text(values: &[Value], indexed: bool) -> Result<Self, String> {
         if !indexed {
@@ -170,41 +227,19 @@ impl Corpus {
             })
         }
     }
-    fn structured(values: &[Value], signature: &Signature, indexed: bool) -> Result<Self, String> {
+    fn structured(
+        values: &[Value],
+        signature: &Signature,
+        indexed: bool,
+        judged: bool,
+    ) -> Result<Self, String> {
         let mut entries = Vec::new();
 
-        let (ty, parameters, arguments): (Type, Vec<Type>, Vec<Expr>) = match signature {
-            Signature::Text => unreachable!("text handled separately"),
-            Signature::Structured => (
-                parse_quote!(::feotest::service_contract::declared_input::DeclaredInput),
-                vec![parse_quote!(
-                    &::feotest::service_contract::declared_input::DeclaredInput
-                )],
-                vec![parse_quote!(&input.value)],
-            ),
-            Signature::Positional(params) => {
-                let types: Vec<Type> = params
-                    .iter()
-                    .map(|k| match k {
-                        Scalar::Text => parse_quote!(&'static str),
-                        Scalar::Number => parse_quote!(f64),
-                        Scalar::Integer => parse_quote!(i64),
-                        Scalar::Unsigned => parse_quote!(u64),
-                        Scalar::Boolean => parse_quote!(bool),
-                    })
-                    .collect();
-                let args = (0..params.len())
-                    .map(|i| {
-                        let index = syn::Index::from(i);
-                        parse_quote!(input.value.#index)
-                    })
-                    .collect();
-                (parse_quote!((#(#types,)*)), types, args)
-            }
-        };
+        let (ty, parameters, arguments) = signature.layout();
         for (ordinal, v) in values.iter().enumerate() {
             let (expr, key) = match signature {
                 Signature::Text => unreachable!("text handled separately"),
+                Signature::Exchange => (exchange(v)?, v.clone()),
                 Signature::Structured => structured(v)?,
                 Signature::Positional(params) => {
                     let args = v
@@ -234,9 +269,13 @@ impl Corpus {
                 }
             };
             let identity = key.to_string();
+            let judge_text = key.as_str().unwrap_or(&identity);
+            let judge_value: Option<syn::FieldValue> =
+                judged.then(|| parse_quote!(judge_text:#judge_text));
             let ordinal_value: Option<syn::FieldValue> =
                 indexed.then(|| parse_quote!(ordinal:#ordinal));
-            entries.push(parse_quote!(Input{value:#expr,identity:#identity, #ordinal_value}));
+            let extra_fields = ordinal_value.into_iter().chain(judge_value);
+            entries.push(parse_quote!(Input{value:#expr,identity:#identity,#(#extra_fields),*}));
         }
         let key = {
             parse_quote!(
@@ -254,10 +293,12 @@ impl Corpus {
             )
         };
         let ordinal_field: Option<syn::Field> = indexed.then(|| parse_quote!(ordinal:usize));
+        let judge_field: Option<syn::Field> = judged.then(|| parse_quote!(judge_text:&'static str));
+        let extra_fields = ordinal_field.into_iter().chain(judge_field);
         Ok(Self {
             input_type: parse_quote!(Input),
             wrapper: Some(
-                parse_quote!(#[derive(Clone,Debug)] pub struct Input{value:#ty,identity:&'static str,#ordinal_field}),
+                parse_quote!(#[derive(Clone,Debug)] pub struct Input{value:#ty,identity:&'static str,#(#extra_fields),*}),
             ),
             entries,
             parameters,

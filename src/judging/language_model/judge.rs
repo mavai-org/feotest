@@ -63,6 +63,9 @@ pub struct LanguageModelJudge {
     pub(super) retry: Option<RetryPolicy>,
     pub(super) pacing_delay: Duration,
     pub(super) token_budget: Option<u64>,
+    pub(super) time_budget: Option<Duration>,
+    pub(super) token_charge: Option<u64>,
+    pub(super) evaluates_partial: bool,
     pub(super) schema: Value,
     pub(super) agent: ureq::Agent,
     pub(super) answered: AtomicBool,
@@ -78,6 +81,19 @@ impl LanguageModelJudge {
     #[must_use]
     pub fn named(name: impl Into<String>) -> LanguageModelJudgeBuilder {
         LanguageModelJudgeBuilder::new(name.into())
+    }
+
+    /// Invoke the configured judge as a measured service, charging its usage to the service.
+    ///
+    /// # Errors
+    /// Propagates the judge's delivery failures and configuration defects.
+    pub fn calibration(
+        &self,
+        request: &JudgeRequest,
+        cost: &mut crate::controls::Cost,
+    ) -> Result<String, crate::model::InvokeError> {
+        let result = self.judge(request, cost.ledger())?.into_judgement();
+        Ok(serde_json::json!({"reasoning":result.explanation().unwrap_or(""),"verdict":result.verdict()}).to_string())
     }
 
     /// The provider the judge calls.
@@ -143,6 +159,15 @@ impl LanguageModelJudge {
         if let Some(tokens) = self.token_budget {
             entries.push(("token-budget".to_owned(), tokens.to_string()));
         }
+        if let Some(time) = self.time_budget {
+            entries.push(("time-budget-ms".into(), time.as_millis().to_string()));
+        }
+        if let Some(n) = self.token_charge {
+            entries.push(("token-charge".into(), n.to_string()));
+        }
+        if self.evaluates_partial {
+            entries.push(("on-exhausted".into(), "evaluate-partial".into()));
+        }
         entries
     }
 
@@ -204,6 +229,8 @@ impl LanguageModelJudge {
                 &self.name,
                 Usage::of(self.provider.as_str(), &self.model, input, output),
             );
+        } else if self.token_budget.is_some() && self.token_charge.unwrap_or(0) == 0 {
+            return Err(Defect::new("judge declares a tokens budget but the provider reports no usage; configure token-charge").into());
         }
         Judgement::read(&answer.text)
             .map(|judgement| Judged::after(judgement, attempts))
@@ -268,6 +295,17 @@ impl Judge for LanguageModelJudge {
 
     fn attempts_allowed(&self) -> u32 {
         self.retry.map_or(1, |policy| policy.attempts)
+    }
+
+    fn token_charge(&self) -> u64 {
+        self.token_charge.unwrap_or(0)
+    }
+
+    fn time_budget(&self) -> Option<Duration> {
+        self.time_budget
+    }
+    fn evaluates_partial(&self) -> bool {
+        self.evaluates_partial
     }
 
     fn token_budget(&self) -> Option<u64> {

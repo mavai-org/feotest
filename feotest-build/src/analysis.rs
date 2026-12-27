@@ -3,6 +3,7 @@ mod comparison;
 pub mod controls;
 mod criteria;
 pub mod inputs;
+mod judge;
 mod model;
 mod rust;
 
@@ -61,14 +62,20 @@ pub fn check(
             "inputs must contain at least one text input".into(),
         ));
     }
-    let criteria = criteria::Criteria::bind(&declaration, bindings)?;
+    let mut criteria = criteria::Criteria::bind(&declaration, bindings)?;
+    criteria.resolve_judges(&definitions)?;
     let indexed = declaration
         .inputs
         .iter()
         .any(|i| matches!(i, Input::Expected { .. }));
     let service = resolve_service(definitions, &declaration.service, bindings)?;
-    let inputs = inputs::Corpus::bind(declaration.inputs, &service.signature, indexed)
-        .map_err(Diagnostic::Contract)?;
+    let inputs = inputs::Corpus::bind(
+        declaration.inputs,
+        &service.signature,
+        indexed,
+        criteria.judged(),
+    )
+    .map_err(Diagnostic::Contract)?;
     Ok(CheckedContract {
         id: declaration.id,
         inputs,
@@ -101,9 +108,17 @@ fn resolve_service(
         let mut resolved = match definition.kind.as_str() {
             "language-model" => model::resolve(&service_name, &definition.configuration, bindings)?,
             "language-model-judge" => {
-                return Err(Diagnostic::Services(format!(
-                    "services.{name}: language-model-judge requires the judge backend"
-                )));
+                let builder = judge::builder(&service_name, &definition)?;
+                Resolved {
+                    name: service_name.clone(),
+                    kind: definition.kind.clone(),
+                    path: syn::parse_quote!(::feotest::judging::LanguageModelJudge::calibration),
+                    arguments: Some(vec![builder]),
+                    signature: inputs::Signature::Exchange,
+                    factors: Vec::new(),
+                    controls: None,
+                    covariates: Vec::new(),
+                }
             }
             _ => registry
                 .resolve(&service_name, &definition.kind, &definition.configuration)

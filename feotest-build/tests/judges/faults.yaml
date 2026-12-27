@@ -1,0 +1,8 @@
+format: mavai-contract/1
+contract: measured-service
+service: metered
+criteria:
+  - name: sound
+    threshold: 0.5
+    judge: instrument
+inputs: ["hello"]
