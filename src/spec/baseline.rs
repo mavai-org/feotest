@@ -20,6 +20,8 @@ use crate::model::TokenRow;
 )]
 // mavai-ref: JVI-EC8CPT3 — do not remove (resolves in mavai-orchestrator)
 pub struct BaselineSpec {
+    /// Confidence at which the measured baseline is characterised.
+    pub confidence_level: f64,
     /// Schema version identifier.
     pub schema_version: String,
 
@@ -413,6 +415,7 @@ impl BaselineSpec {
     ) -> Self {
         let service_contract_id = service_contract_id.into();
         Self {
+            confidence_level: crate::statistics::defaults::DEFAULT_CONFIDENCE,
             service_name: service_contract_id.clone(),
             inputs_identity: String::new(),
             observational: std::collections::BTreeSet::new(),

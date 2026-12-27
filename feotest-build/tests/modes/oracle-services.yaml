@@ -1,0 +1,5 @@
+format: mavai-services/1
+services:
+  payment-gateway: {type: local-response, configuration: {}}
+  refund-assistant: {type: local-response, configuration: {}}
+  triage-assistant: {type: local-response, configuration: {}}

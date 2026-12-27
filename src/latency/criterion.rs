@@ -45,6 +45,11 @@ use crate::latency::thresholds::LatencyThresholds;
 /// asserted.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LatencyCriterion {
+    /// Authored source of the latency requirement.
+    pub threshold_origin: Option<crate::model::ThresholdOrigin>,
+    /// Document cited for the latency requirement.
+    pub contract_ref: Option<&'static str>,
+    pub(crate) baseline_confidence: Option<f64>,
     thresholds: LatencyThresholds,
     against_baseline: [bool; Percentile::ALL.len()],
     confidence: f64,
@@ -62,6 +67,9 @@ impl LatencyCriterion {
     #[must_use]
     pub const fn meeting() -> Self {
         Self {
+            baseline_confidence: None,
+            threshold_origin: None,
+            contract_ref: None,
             thresholds: LatencyThresholds::new(),
             against_baseline: [false; Percentile::ALL.len()],
             confidence: crate::latency::DEFAULT_LATENCY_CONFIDENCE,
@@ -110,6 +118,31 @@ impl LatencyCriterion {
             "latency confidence must be in (0, 1), got {confidence}"
         );
         self.confidence = confidence;
+        self
+    }
+
+    /// Set the confidence for deriving empirical bounds from the measured baseline.
+    ///
+    /// # Panics
+    /// Panics if the level lies outside the open unit interval.
+    #[must_use]
+    pub fn with_baseline_confidence(mut self, value: f64) -> Self {
+        self.baseline_confidence =
+            Some(crate::statistics::types::ConfidenceLevel::new(value).value());
+        self
+    }
+
+    /// Record the provenance of the latency bound.
+    #[must_use]
+    pub const fn with_threshold_origin(mut self, origin: crate::model::ThresholdOrigin) -> Self {
+        self.threshold_origin = Some(origin);
+        self
+    }
+
+    /// Cite the document that specifies the bound.
+    #[must_use]
+    pub const fn with_contract_ref(mut self, reference: &'static str) -> Self {
+        self.contract_ref = Some(reference);
         self
     }
 

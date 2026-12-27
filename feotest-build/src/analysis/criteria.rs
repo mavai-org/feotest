@@ -12,6 +12,8 @@ pub(super) struct Criteria {
 pub(super) struct Row {
     pub name: String,
     pub target: Target,
+    confidence: Option<f64>,
+    tolerate: Option<f64>,
     threshold_origin: Option<syn::Ident>,
     contract_ref: Option<String>,
     pub checks: Vec<Check>,
@@ -312,6 +314,8 @@ impl Row {
             "contract-ref",
             "zero-failures",
             "optional-slack",
+            "confidence",
+            "tolerate",
             "postconditions",
         ] {
             fields.remove(key);
@@ -367,6 +371,8 @@ impl Row {
         Ok(Self {
             name,
             target,
+            confidence: source["confidence"].as_f64(),
+            tolerate: source["tolerate"].as_f64(),
             threshold_origin,
             contract_ref: source["contract-ref"].as_str().map(str::to_owned),
             checks,
@@ -434,6 +440,9 @@ impl Row {
                 syn::parse_quote!(::feotest::criteria::Criterion::meeting().zero_failures().name(#name))
             }
         };
+        if let Some(confidence) = self.confidence {
+            chain = syn::parse_quote!(#chain.confidence(#confidence));
+        }
         if let Some(slack) = &self.slack {
             let value: syn::Expr = match slack {
                 Slack::Count(n) => {
@@ -460,7 +469,10 @@ impl Row {
             .contract_ref
             .as_ref()
             .map(|r| quote::quote!(.with_contract_ref(#r)));
-        syn::parse_quote!(#chain.build() #origin #reference)
+        let claim = self
+            .tolerate
+            .map(|rate| quote::quote!(.with_design_alternative_rate(#rate)));
+        syn::parse_quote!(#chain.build() #origin #reference #claim)
     }
 }
 impl Check {

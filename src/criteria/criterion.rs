@@ -119,6 +119,7 @@ impl<'a, O> Sample<'a, O> {
 // mavai-ref: JVI-JGG2K8= — do not remove (resolves in mavai-orchestrator)
 // mavai-ref: JVI-K90P6S1 — do not remove (resolves in mavai-orchestrator)
 pub struct Criterion<O> {
+    pub(super) design_alternative_rate: Option<f64>,
     pub(super) contract_ref: Option<String>,
     pub(super) origin: Option<crate::model::ThresholdOrigin>,
     pub(super) judge_policies: Vec<CheckPolicy>,
@@ -149,6 +150,7 @@ pub struct Parts<O> {
 impl<O> Criterion<O> {
     pub(crate) fn new(target: CriterionTarget, parts: Parts<O>) -> Self {
         Self {
+            design_alternative_rate: None,
             contract_ref: None,
             origin: None,
             name: parts.name,
@@ -162,6 +164,17 @@ impl<O> Criterion<O> {
             reads_input: parts.reads_input,
             evaluate: parts.evaluate,
         }
+    }
+
+    /// Price an empirical criterion at the declared degraded success rate.
+    ///
+    /// # Panics
+    /// Panics for a non-empirical criterion or a rate outside the open unit interval.
+    #[must_use]
+    pub fn with_design_alternative_rate(mut self, rate: f64) -> Self {
+        assert!(matches!(self.target, CriterionTarget::EmpiricalRate) && rate > 0.0 && rate < 1.0);
+        self.design_alternative_rate = Some(rate);
+        self
     }
 
     /// Identify the source document for this criterion.

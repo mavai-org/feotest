@@ -19,7 +19,7 @@ use crate::spec::baseline::{
 use crate::spec::common::{
     bounded_distribution_map, build_cost_block, build_execution_block,
     build_failure_distribution_map, build_latency_distribution, build_success_rate_block,
-    iso8601_plus_days, now_iso8601, round4, wilson_lower_bound,
+    iso8601_plus_days, now_iso8601, round4,
 };
 use crate::spec::namer::CovariateProfile;
 
@@ -31,7 +31,7 @@ const DEFAULT_BASELINE_DIR: &str = "tests/baselines";
 /// A measure experiment that runs many samples to establish a precise baseline.
 ///
 /// The resulting baseline spec contains the observed success rate, confidence
-/// interval, and a derived minimum pass rate (Wilson lower bound at 95%
+/// interval, and a derived minimum pass rate (Wilson lower bound at the contract’s
 /// confidence).
 ///
 /// Construct via [`MeasureExperiment::builder`]; there is no public
@@ -186,16 +186,7 @@ where
         let criteria = service_contract.criteria();
         require_judged_input(&service_contract, &criteria, self.inputs);
         if require_normative {
-            let has_normative = criteria
-                .targets()
-                .iter()
-                .any(|(_, target)| matches!(target, CriterionTarget::NormativeRate(_)));
-            assert!(
-                has_normative,
-                "assert_meets() requires at least one normative criterion \
-                 (Criterion::meeting().pass_rate(..)) — a contract with no stipulated \
-                 thresholds has nothing to assert; use run()"
-            );
+            require_normative_criterion(&criteria);
         }
 
         let token_recorder = TokenRecorder::new();
@@ -211,8 +202,13 @@ where
             panic!("\n\n{}\n", abort.describe("measure experiment"));
         });
 
-        let judgements =
-            judgement::judge_normative_criteria(&criteria.targets(), result.criteria_counts());
+        let confidence =
+            crate::statistics::types::ConfidenceLevel::new(service_contract.test_confidence());
+        let judgements = judgement::judge_normative_criteria(
+            &criteria.targets(),
+            result.criteria_counts(),
+            confidence,
+        );
 
         let spec = build_spec(
             &self.service_contract_id,
@@ -221,6 +217,7 @@ where
             self.experiment_id.as_deref(),
             self.expires_in_days,
             &judgements,
+            confidence,
         );
 
         // Each judge the criteria name is a configuration covariate of the
@@ -286,6 +283,19 @@ where
     }
 }
 
+fn require_normative_criterion<O: 'static>(criteria: &crate::criteria::Criteria<O>) {
+    let has_normative = criteria
+        .targets()
+        .iter()
+        .any(|(_, target)| matches!(target, CriterionTarget::NormativeRate(_)));
+    assert!(
+        has_normative,
+        "assert_meets() requires at least one normative criterion \
+                 (Criterion::meeting().pass_rate(..)) — a contract with no stipulated \
+                 thresholds has nothing to assert; use run()"
+    );
+}
+
 /// Renders the experiment's normative judgements to standard output, each
 /// against the criterion's measured characterisation. Silent for contracts
 /// with no normative criteria — the characterisation lives in the baseline
@@ -341,11 +351,12 @@ fn build_spec(
     experiment_id: Option<&str>,
     expires_in_days: u32,
     judgements: &[NormativeJudgement],
+    confidence: crate::statistics::types::ConfidenceLevel,
 ) -> BaselineSpec {
     let summary = result.summary();
     let successes = summary.successes();
     let total = summary.samples_executed();
-    let lower_bound = wilson_lower_bound(successes, total);
+    let lower_bound = crate::statistics::proportion::lower_bound(successes, total, confidence);
 
     let mut spec = BaselineSpec::new(
         service_contract_id,
@@ -369,6 +380,7 @@ fn build_spec(
         },
     );
 
+    spec.confidence_level = confidence.value();
     spec.experiment_id = experiment_id.map(ToOwned::to_owned);
     spec.cost = Some(build_cost_block(summary.cost()));
 

@@ -69,6 +69,15 @@ pub struct SizingDesign {
     pub target_power: f64,
 }
 
+impl SizingDesign {
+    pub(super) const fn at_rate(rate: f64) -> Self {
+        Self {
+            alternative: DesignAlternative::Absolute(rate),
+            target_power: defaults::DEFAULT_TARGET_POWER,
+        }
+    }
+}
+
 /// A resolved sampling plan.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RunPlan {
@@ -263,7 +272,7 @@ const fn require_baseline(aggregate: Option<&CriterionBaselineTally>) -> &Criter
 ///
 /// Panics when any criterion's design cannot be priced, naming the criterion
 /// and the refusal.
-fn governing_sample_size(
+pub(super) fn governing_sample_size(
     design: SizingDesign,
     confidence: ConfidenceLevel,
     criterion_baselines: &[CriterionBaselineTally],

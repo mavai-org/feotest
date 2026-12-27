@@ -7,7 +7,7 @@ use super::baseline::{
     BaselineSpec, CostBlock, CriterionStatistics, ExecutionBlock, ExpirationBlock,
     NormativeJudgementBlock, RequirementsBlock, StatisticsBlock,
 };
-use super::common::{build_success_rate_block, iso8601_plus_days, wilson_lower_bound};
+use super::common::{build_success_rate_block, iso8601_plus_days};
 use crate::statistics::latency::{min_samples_for, nearest_rank_percentile};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -106,11 +106,18 @@ impl Latency {
     }
 }
 
+use crate::statistics::{proportion::lower_bound, types::ConfidenceLevel};
+
 impl Row {
-    fn measured(stats: CriterionStatistics, trials: u32, observational: bool) -> Self {
+    fn measured(
+        stats: CriterionStatistics,
+        trials: u32,
+        observational: bool,
+        confidence: ConfidenceLevel,
+    ) -> Self {
         let mut bounds = BTreeMap::new();
         if !observational {
-            let bound = (trials > 0).then(|| wilson_lower_bound(stats.successes, trials));
+            let bound = (trials > 0).then(|| lower_bound(stats.successes, trials, confidence));
             bounds.insert(
                 "wilsonLowerBound".into(),
                 serde_yaml::to_value(bound).expect("finite bound"),
@@ -179,14 +186,19 @@ impl From<BaselineSpec> for Record {
             service_name: spec.service_name,
             generated_at: spec.generated_at,
             inputs_identity: spec.inputs_identity,
-            confidence_level: 0.95,
+            confidence_level: spec.confidence_level,
             footprint: spec.footprint,
             covariate_profile: spec.covariates,
             execution: spec.execution,
             criteria: per
                 .into_iter()
                 .map(|(name, stats)| {
-                    let mut row = Row::measured(stats, trials, spec.observational.contains(&name));
+                    let mut row = Row::measured(
+                        stats,
+                        trials,
+                        spec.observational.contains(&name),
+                        ConfidenceLevel::new(spec.confidence_level),
+                    );
                     if let Some(evidence) = spec.evidence.get(&name) {
                         row.bounds.extend(evidence.clone());
                         if let Some(entries) = row.bounds.remove("failureDistribution") {
@@ -276,6 +288,7 @@ impl TryFrom<Record> for BaselineSpec {
                 .unwrap_or(e.expires_at),
         });
         Ok(Self {
+            confidence_level: record.confidence_level,
             schema_version: record.schema_version,
             service_contract_id: record.service_contract_id,
             service_name: record.service_name,
@@ -291,7 +304,11 @@ impl TryFrom<Record> for BaselineSpec {
                 min_pass_rate: if trials == 0 {
                     0.0
                 } else {
-                    wilson_lower_bound(successes, trials)
+                    lower_bound(
+                        successes,
+                        trials,
+                        ConfidenceLevel::new(record.confidence_level),
+                    )
                 },
             },
             statistics: StatisticsBlock {
@@ -347,6 +364,9 @@ fn decode_latency(
 
 impl Record {
     fn validate_header(&self) -> Result<(), String> {
+        if !(self.confidence_level > 0.0 && self.confidence_level < 1.0) {
+            return Err("confidenceLevel must be in (0, 1)".into());
+        }
         if self.schema_version != BaselineSpec::SCHEMA_VERSION
             || self.service_name.is_empty()
             || self.inputs_identity.is_empty()

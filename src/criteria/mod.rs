@@ -296,6 +296,15 @@ impl<O: 'static> Criteria<O> {
             .map_or(&[], Criterion::judges)
     }
 
+    /// The absolute degraded rate the empirical criterion names for power calculations.
+    #[must_use]
+    pub fn design_alternative_of(&self, name: &str) -> Option<f64> {
+        self.criteria
+            .iter()
+            .find(|c| c.name() == name)
+            .and_then(|c| c.design_alternative_rate)
+    }
+
     pub(crate) fn origin_of(&self, name: &str) -> Option<crate::model::ThresholdOrigin> {
         self.criteria
             .iter()

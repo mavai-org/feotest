@@ -51,6 +51,8 @@ use crate::verdict::{
 /// good enough?" Provenance fields describe where the criteria came from.
 #[derive(Debug, Clone)]
 pub struct AssessmentCriteria {
+    /// The caller left sizing to the contract.
+    pub implicit_samples: bool,
     /// How the sampling plan is resolved.
     pub approach: ThresholdApproach,
     /// Whether this is a verification or smoke test.
@@ -95,7 +97,7 @@ pub struct BaselineContext {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LatencyConfig {
     /// Confidence of the precedence rank of a baseline-derived threshold.
-    pub baseline_confidence: f64,
+    pub baseline_confidence: Option<f64>,
 }
 
 /// The result of a probabilistic test.
@@ -193,6 +195,7 @@ struct Preparation {
     baseline_spec: Option<BaselineSpec>,
     plan: RunPlan,
     criterion_tallies: Vec<CriterionBaselineTally>,
+    latency_declaration: Option<LatencyCriterion>,
     latency_constraints: Vec<ResolvedLatencyConstraint>,
 }
 
@@ -220,7 +223,7 @@ struct Preparation {
 pub fn execute_contract<C: ServiceContract>(
     contract: &C,
     inputs: &[C::Input],
-    criteria: &AssessmentCriteria,
+    criteria: &mut AssessmentCriteria,
     baseline: BaselineContext,
     configure: impl FnOnce(u32) -> ExecutionConfig,
 ) -> ProbabilisticTestResult
@@ -237,7 +240,7 @@ where
     let mut contract_criteria = contract.criteria();
     let judges = JudgeIdentity::of(&contract_criteria);
     let baseline = bind_baseline(contract, inputs, baseline, &judges);
-    let prepared = prepare(
+    let mut prepared = prepare(
         contract,
         &mut contract_criteria,
         criteria,
@@ -250,6 +253,9 @@ where
         |name| criterion_confidence(&contract_criteria, name, prepared.plan.confidence).alpha(),
         &prepared.latency_constraints,
     );
+    if criteria.implicit_samples {
+        size_declared_claims(criteria, &mut prepared, &contract_criteria, &requirements);
+    }
     let refused = preflight::refused_parts(
         &Configuration {
             planned_samples: prepared.plan.samples,
@@ -383,14 +389,18 @@ where
         functional,
     );
     let aggregate = baseline_spec.as_ref().map(aggregate_tally);
-    let plan = approach::resolve_plan(
+    let mut plan = approach::resolve_plan(
         &criteria.approach,
         aggregate.as_ref(),
         &criterion_tallies,
         functional,
     );
+    if matches!(criteria.approach, ThresholdApproach::ThresholdFirst { .. }) {
+        plan.confidence = ConfidenceLevel::new(contract.test_confidence());
+    }
+    let latency_declaration = contract.latency();
     let latency_constraints = resolve_latency_constraints(
-        contract.latency(),
+        latency_declaration,
         criteria.latency,
         baseline_spec.as_ref(),
         criteria.enforcement.latency(),
@@ -399,7 +409,50 @@ where
         baseline_spec,
         plan,
         criterion_tallies,
+        latency_declaration,
         latency_constraints,
+    }
+}
+
+/// With no invocation budget, take the largest measured claim's required sample
+/// count, subject to verification feasibility for the contract's normative bars.
+fn size_declared_claims<O: 'static>(
+    assessment: &mut AssessmentCriteria,
+    prepared: &mut Preparation,
+    criteria: &Criteria<O>,
+    requirements: &[Requirement],
+) {
+    let governing = prepared
+        .criterion_tallies
+        .iter()
+        .filter_map(|tally| {
+            let rate = criteria.design_alternative_of(&tally.criterion_name)?;
+            let confidence =
+                criterion_confidence(criteria, &tally.criterion_name, prepared.plan.confidence);
+            let design = approach::SizingDesign::at_rate(rate);
+            let samples = approach::governing_sample_size(
+                design,
+                confidence,
+                std::slice::from_ref(tally),
+                tally,
+            );
+            Some((samples, rate, confidence))
+        })
+        .max_by_key(|(samples, _, _)| *samples);
+    if let Some((samples, rate, confidence)) = governing {
+        let minimum = requirements
+            .iter()
+            .filter(|_| assessment.intent == TestIntent::Verification)
+            .map(|r| crate::statistics::compliance::minimum_feasible_samples(r.rate, r.alpha))
+            .max()
+            .unwrap_or(1);
+        prepared.plan.samples = samples.max(minimum);
+        prepared.plan.implied_alpha = None;
+        assessment.approach = ThresholdApproach::RiskDriven {
+            design_alternative_rate: rate,
+            confidence: confidence.value(),
+            target_power: crate::statistics::defaults::DEFAULT_TARGET_POWER,
+        };
     }
 }
 
@@ -621,7 +674,14 @@ fn decide<O: 'static>(
         exec_result.aggregate().successful_latencies(),
         criteria.intent,
         criteria.enforcement.latency(),
-    );
+    )
+    .map(|mut dimension| {
+        if let Some(declared) = prepared.latency_declaration {
+            dimension.threshold_origin = declared.threshold_origin;
+            dimension.contract_ref = declared.contract_ref;
+        }
+        dimension
+    });
     let criterion_verdicts: Vec<(String, Verdict)> = rows
         .iter()
         .map(|row| (row.name().to_owned(), row.verdict()))
@@ -920,7 +980,11 @@ fn build_criterion_rows<O: 'static>(
                 normative_origin: contract_criteria
                     .origin_of(name)
                     .unwrap_or(normative_origin),
-                design: prepared.plan.design,
+                design: prepared.plan.design.or_else(|| {
+                    contract_criteria
+                        .design_alternative_of(name)
+                        .map(approach::SizingDesign::at_rate)
+                }),
                 intent: criteria.intent,
                 samples_not_run,
             };
@@ -1064,7 +1128,10 @@ fn resolve_latency_constraints(
         baseline_latency,
         ConstraintConfidence {
             explicit: declared.decision_confidence(),
-            baseline: latency_config.baseline_confidence,
+            baseline: latency_config
+                .baseline_confidence
+                .or(declared.baseline_confidence)
+                .unwrap_or(crate::latency::DEFAULT_LATENCY_CONFIDENCE),
         },
     );
     assert!(
@@ -1497,8 +1564,24 @@ mod tests {
     }
 
     const LATENCY_CONFIG: LatencyConfig = LatencyConfig {
-        baseline_confidence: 0.95,
+        baseline_confidence: Some(0.95),
     };
+
+    #[test]
+    fn empirical_latency_uses_declared_confidence_unless_the_invocation_overrides_it() {
+        let declared = asserted_against_baseline().with_baseline_confidence(0.90);
+        for (baseline_confidence, expected) in [(None, 0.90), (Some(0.99), 0.99)] {
+            let constraints = resolve_latency_constraints(
+                Some(declared),
+                LatencyConfig {
+                    baseline_confidence,
+                },
+                None,
+                EnforcementMode::Advisory,
+            );
+            assert!((constraints[0].confidence() - expected).abs() < f64::EPSILON);
+        }
+    }
 
     #[test]
     fn without_baseline_latencies_an_advisory_latency_dimension_still_resolves() {
