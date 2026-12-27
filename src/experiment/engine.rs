@@ -231,6 +231,29 @@ pub fn judge_budgets<O: 'static>(criteria: &Criteria<O>) -> Vec<(String, u64)> {
         .collect()
 }
 
+pub struct JudgeLimit {
+    charge: u64,
+    name: String,
+    tokens: Option<u64>,
+    time: Option<Duration>,
+    partial: bool,
+}
+
+pub fn judge_limits<O: 'static>(criteria: &Criteria<O>) -> Vec<JudgeLimit> {
+    criteria
+        .judges()
+        .iter()
+        .filter(|j| j.token_budget().is_some() || j.time_budget().is_some())
+        .map(|j| JudgeLimit {
+            charge: j.token_charge(),
+            name: j.name().into(),
+            tokens: j.token_budget(),
+            time: j.time_budget(),
+            partial: j.evaluates_partial(),
+        })
+        .collect()
+}
+
 /// Result of a contract-driven execution run: the per-criterion tallies
 /// alongside the composite aggregate and the run summary.
 #[derive(Debug)]
@@ -325,6 +348,30 @@ impl ExecutionEngine {
         token_recorder: &TokenRecorder,
         run_budget: Option<&RunBudget>,
         judge_budgets: &[(String, u64)],
+        sample: F,
+    ) -> Result<ContractExecutionResult, StoppedRun>
+    where
+        F: FnMut(&I) -> Result<SampleEvaluation, SampleAbort>,
+    {
+        let limits: Vec<_> = judge_budgets
+            .iter()
+            .map(|(name, n)| JudgeLimit {
+                charge: 0,
+                name: name.clone(),
+                tokens: Some(*n),
+                time: None,
+                partial: false,
+            })
+            .collect();
+        Self::run_with_limits(config, inputs, token_recorder, run_budget, &limits, sample)
+    }
+
+    pub(crate) fn run_with_limits<I, F>(
+        config: &ExecutionConfig,
+        inputs: &[I],
+        token_recorder: &TokenRecorder,
+        run_budget: Option<&RunBudget>,
+        judge_budgets: &[JudgeLimit],
         mut sample: F,
     ) -> Result<ContractExecutionResult, StoppedRun>
     where
@@ -355,7 +402,7 @@ impl ExecutionEngine {
         for i in 0..config.samples() {
             if let Some(stop) = check_pre_sample_budgets(config, token_recorder, run_budget, start)
                 .map(|reason| exhausted(reason, config))
-                .or_else(|| check_judge_budgets(judge_budgets, &progress.judge_tokens))
+                .or_else(|| check_judge_budgets(judge_budgets, &progress))
             {
                 termination = stop;
                 break;
@@ -384,7 +431,12 @@ impl ExecutionEngine {
 
             token_recorder.record(evaluation.service_tokens.total());
             record_post_trial_consumption(config, token_recorder, run_budget, tokens_before);
-            progress.record(&evaluation, position, config.max_example_failures());
+            progress.record(
+                &evaluation,
+                position,
+                config.max_example_failures(),
+                judge_budgets,
+            );
 
             let remaining = config.samples() - (i + 1);
             if let Some(reason) = check_early_termination(&progress.aggregate, remaining, config) {
@@ -420,6 +472,7 @@ fn unusable_judge(defect: &JudgeDefect) -> CriterionSampleResult {
 /// What a run has counted so far.
 #[derive(Default)]
 struct RunProgress {
+    judge_started: BTreeMap<String, Instant>,
     aggregate: SampleAggregate,
     criteria_counts: CriteriaCounts,
     service_tokens: TokenLedger,
@@ -428,7 +481,35 @@ struct RunProgress {
 }
 
 impl RunProgress {
-    fn record(&mut self, evaluation: &SampleEvaluation, position: TrialPosition, examples: u32) {
+    fn record(
+        &mut self,
+        evaluation: &SampleEvaluation,
+        position: TrialPosition,
+        examples: u32,
+        limits: &[JudgeLimit],
+    ) {
+        for record in evaluation
+            .results
+            .iter()
+            .flat_map(CriterionSampleResult::judge_checks)
+        {
+            if let Some(start) = record.started {
+                self.judge_started
+                    .entry(record.judge().into())
+                    .or_insert(start);
+            }
+        }
+        for limit in limits.iter().filter(|limit| limit.charge > 0) {
+            if evaluation
+                .results
+                .iter()
+                .flat_map(CriterionSampleResult::judge_checks)
+                .any(|row| row.judge() == limit.name && row.attempts() > 0)
+            {
+                self.judge_tokens
+                    .record(&limit.name, crate::controls::Usage::unsplit(limit.charge));
+            }
+        }
         self.service_tokens.absorb(&evaluation.service_tokens);
         self.judge_tokens.absorb(&evaluation.judge_tokens);
         if let Some(failed) = &evaluation.undelivered {
@@ -539,21 +620,44 @@ const fn exhausted(reason: TerminationReason, config: &ExecutionConfig) -> Termi
 /// Decides whether the upcoming sample must be skipped because a judge's
 /// token budget is exhausted: the first judge, in declaration order, whose
 /// spend has reached its budget is named as the budget's owner.
-fn check_judge_budgets(
-    judge_budgets: &[(String, u64)],
-    judge_spend: &TokenLedger,
-) -> Option<TerminationInfo> {
-    judge_budgets
-        .iter()
-        .map(|(judge, budget)| (judge, *budget, judge_spend.total_for(judge)))
-        .find(|(_, budget, spent)| spent >= budget)
-        .map(|(judge, budget, spent)| {
-            TerminationInfo::new(TerminationReason::TokenBudgetExhausted)
-                .with_budget_owner(judge)
-                .with_detail(format!(
-                    "judge '{judge}': {spent} tokens consumed of a budget of {budget}"
-                ))
-        })
+fn check_judge_budgets(limits: &[JudgeLimit], progress: &RunProgress) -> Option<TerminationInfo> {
+    limits.iter().find_map(|limit| {
+        let spent = progress.judge_tokens.total_for(&limit.name);
+        let elapsed = progress
+            .judge_started
+            .get(&limit.name)
+            .map(Instant::elapsed)
+            .unwrap_or_default();
+        let (reason, detail) = if let Some(tokens) = limit
+            .tokens
+            .filter(|n| spent >= *n || spent.saturating_add(limit.charge) > *n)
+        {
+            (
+                TerminationReason::TokenBudgetExhausted,
+                format!(
+                    "judge '{}': {spent} tokens consumed of a budget of {tokens}",
+                    limit.name
+                ),
+            )
+        } else {
+            let time = limit.time.filter(|t| elapsed >= *t)?;
+            (
+                TerminationReason::TimeBudgetExhausted,
+                format!(
+                    "judge '{}': {elapsed:?} consumed of a budget of {time:?}",
+                    limit.name
+                ),
+            )
+        };
+        let mut stop = TerminationInfo::new(reason)
+            .with_budget_owner(&limit.name)
+            .with_detail(detail);
+        if limit.partial {
+            stop = stop
+                .with_exhaustion_behavior(crate::model::BudgetExhaustedBehavior::EvaluatePartial);
+        }
+        Some(stop)
+    })
 }
 
 /// Invokes the sample closure once, converting a caught panic into a

@@ -11,6 +11,7 @@ impl CheckedContract {
             smoke,
             ..
         } = self;
+        let judged = criteria.judged();
         let criteria = criteria.rust();
         let super::inputs::Corpus {
             input_type,
@@ -20,6 +21,14 @@ impl CheckedContract {
             parameters,
             key,
         } = inputs;
+        let judged_input: Option<syn::ImplItemFn> = judged.then(|| {
+            let text:syn::Expr= match (&service.signature, input_struct) {
+                (super::inputs::Signature::Text, None) => syn::parse_quote!(input.clone()),
+                (super::inputs::Signature::Text, _) => syn::parse_quote!(input.text.clone()),
+                _ => syn::parse_quote!(input.judge_text.to_owned()),
+            };
+            syn::parse_quote!(fn judged_input(&self,input:&#input_type)->Option<String>{Some(#text)})
+        });
         let intent: Option<syn::ImplItemFn> = smoke.then(|| {
             syn::parse_quote!(
                 fn test_intent(&self) -> ::feotest::statistics::rules::TestIntent {
@@ -27,32 +36,18 @@ impl CheckedContract {
                 }
             )
         });
-        let invoker = &service.path;
         let factor_names = service.factors.iter().map(|(k, _)| k).collect::<Vec<_>>();
         let factor_values = service.factors.iter().map(|(_, v)| v).collect::<Vec<_>>();
-        let (structure, invoke): (syn::ItemStruct, syn::Expr) = if service.arguments.is_some() {
-            (
-                syn::parse_quote! {
-                    pub struct Contract { invoke: ::std::boxed::Box<dyn Fn(#(#parameters,)* &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> + Send + Sync> }
-                },
-                syn::parse_quote!((self.invoke)(#(#call_args,)*cost)),
-            )
-        } else {
-            (
-                syn::parse_quote!(
-                    pub struct Contract;
-                ),
-                syn::parse_quote!({
-                    let invoke: fn(#(#parameters,)* &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> = #invoker;
-                    invoke(#(#call_args,)*cost)
-                }),
-            )
-        };
-        let constructor: Option<syn::ItemImpl> = service.arguments.as_ref().map(|args| syn::parse_quote! {
-            impl Contract {
-                pub fn new() -> Self { Self { invoke: ::std::boxed::Box::new(#invoker(#(#args),*)) } }
-            }
-        });
+        let binding = ServiceBinding::emit(service, parameters, call_args);
+        let ServiceBinding {
+            structure,
+            invoke,
+            constructor,
+        } = binding;
+        let calibrates = matches!(service.signature, super::inputs::Signature::Exchange);
+        let judge_key = format!("judge:{}", service.name);
+        let identity = calibrates.then(|| quote::quote!(.put(#judge_key,::feotest::judging::Judge::fingerprint(self.judge.as_ref()))));
+        let declaration = calibrates.then(||quote::quote!(CovariateDeclaration::new(#judge_key,CovariateCategory::Configuration),));
         let computed_keys = service
             .covariates
             .iter()
@@ -76,6 +71,7 @@ impl CheckedContract {
             impl ::feotest::service_contract::ServiceContract for Contract {
                 type Input = #input_type;
                 #key
+                #judged_input
                 #intent
                 #controls
                 type Output = ::std::string::String;
@@ -84,10 +80,10 @@ impl CheckedContract {
                 fn service_name(&self) -> &'static str { #service }
                 fn covariates(&self) -> ::std::vec::Vec<::feotest::service_contract::CovariateDeclaration> {
                     use ::feotest::service_contract::{CovariateCategory, CovariateDeclaration};
-                    ::std::vec![CovariateDeclaration::new("serviceType", CovariateCategory::Configuration), #(CovariateDeclaration::new(#factor_names, CovariateCategory::Configuration),)* #(CovariateDeclaration::new(#computed_keys,CovariateCategory::Configuration)),*]
+                    ::std::vec![CovariateDeclaration::new("serviceType", CovariateCategory::Configuration), #declaration #(CovariateDeclaration::new(#factor_names, CovariateCategory::Configuration),)* #(CovariateDeclaration::new(#computed_keys,CovariateCategory::Configuration)),*]
                 }
                 fn resolve_covariates(&self) -> ::feotest::spec::CovariateProfile {
-                    ::feotest::spec::CovariateProfile::builder().put("serviceType", #kind) #(.put(#factor_names, #factor_values))* #(.put(#computed_keys,#computed_values()))* .build()
+                    ::feotest::spec::CovariateProfile::builder().put("serviceType", #kind) #identity #(.put(#factor_names, #factor_values))* #(.put(#computed_keys,#computed_values()))* .build()
                 }
                 fn invoke(&self, input: &#input_type, cost: &mut ::feotest::controls::Cost)
                     -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> {
@@ -97,6 +93,69 @@ impl CheckedContract {
                     #criteria
                 }
             }
+        }
+    }
+}
+
+struct ServiceBinding {
+    structure: syn::ItemStruct,
+    invoke: syn::Expr,
+    constructor: Option<syn::ItemImpl>,
+}
+
+impl ServiceBinding {
+    fn emit(
+        service: &crate::bindings::Resolved,
+        parameters: &[syn::Type],
+        call_args: &[syn::Expr],
+    ) -> Self {
+        let invoker = &service.path;
+        let (structure, invoke): (syn::ItemStruct, syn::Expr) = if matches!(
+            service.signature,
+            super::inputs::Signature::Exchange
+        ) {
+            (
+                syn::parse_quote!(
+                    pub struct Contract {
+                        judge: ::std::sync::Arc<::feotest::judging::LanguageModelJudge>,
+                    }
+                ),
+                syn::parse_quote!(#invoker(&self.judge,#(#call_args,)*cost)),
+            )
+        } else if service.arguments.is_some() {
+            (
+                syn::parse_quote! {
+                    pub struct Contract { invoke: ::std::boxed::Box<dyn Fn(#(#parameters,)* &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> + Send + Sync> }
+                },
+                syn::parse_quote!((self.invoke)(#(#call_args,)*cost)),
+            )
+        } else {
+            (
+                syn::parse_quote!(
+                    pub struct Contract;
+                ),
+                syn::parse_quote!({
+                    let invoke: fn(#(#parameters,)* &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> = #invoker;
+                    invoke(#(#call_args,)*cost)
+                }),
+            )
+        };
+        let constructor: Option<syn::ItemImpl> = service.arguments.as_ref().map(|args| {
+            let init: syn::Expr = if matches!(service.signature, super::inputs::Signature::Exchange)
+            {
+                let [judge] = args.as_slice() else {
+                    unreachable!("calibration binds one judge")
+                };
+                syn::parse_quote!(Self{judge:#judge})
+            } else {
+                syn::parse_quote!(Self {invoke: ::std::boxed::Box::new(#invoker(#(#args),*))})
+            };
+            syn::parse_quote!(impl Contract {pub fn new()->Self{#init}})
+        });
+        Self {
+            structure,
+            invoke,
+            constructor,
         }
     }
 }

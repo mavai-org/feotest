@@ -30,6 +30,7 @@ pub use judgement::{Judged, Judgement};
 #[cfg(feature = "language-model-judge")]
 pub use language_model::{
     JudgeConfigurationError, LanguageModelJudge, LanguageModelJudgeBuilder, Prompt, Provider,
+    text_service,
 };
 pub use request::{JudgeRequest, RequestTemplate, TemplateRefusal, template_refusal};
 pub use scripted::{ScriptedJudge, ScriptedJudgeBuilder};
@@ -106,6 +107,21 @@ pub trait Judge: Send + Sync {
     /// judge as the budget's owner.
     fn token_budget(&self) -> Option<u64> {
         None
+    }
+
+    /// Fixed token charge per sample that invokes this judge.
+    fn token_charge(&self) -> u64 {
+        0
+    }
+
+    /// Wall-clock budget starting at this judge's first call in a run.
+    fn time_budget(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    /// Evaluate the samples completed before this judge exhausted its budget.
+    fn evaluates_partial(&self) -> bool {
+        false
     }
 
     /// Asks for one judgement.

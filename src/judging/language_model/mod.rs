@@ -11,6 +11,8 @@
 mod builder;
 mod judge;
 mod provider;
+mod service;
+pub use service::text_service;
 #[cfg(test)]
 mod released_server;
 #[cfg(test)]

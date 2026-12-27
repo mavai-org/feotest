@@ -39,6 +39,12 @@ jobs:
         run: >-
           cargo test --locked --features language-model-judge --lib released_server::
 
+      - name: Compile YAML judges and verify requests on loopback
+        run: cargo test --locked --manifest-path feotest-build/tests/judges/Cargo.toml
+
+      - name: Run the declarative health-advisor example on loopback
+        run: cargo test --locked --manifest-path examples/health-advisor/Cargo.toml --test offline
+
       # nextest does not run doc-tests; run them separately.
       - name: Doc-tests
         run: cargo test --workspace --doc --locked

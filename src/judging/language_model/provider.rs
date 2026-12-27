@@ -40,6 +40,8 @@ pub(super) struct Answer {
 /// The settings a request carries, as the judge declares them.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Sampling {
+    pub(super) caching: bool,
+    pub(super) thinking: bool,
     pub(super) temperature: Option<f64>,
     pub(super) top_p: Option<f64>,
     pub(super) max_tokens: u32,
@@ -199,6 +201,13 @@ fn anthropic_body(
         "messages": [{"role": "user", "content": message}],
         "output_config": {"format": {"type": "json_schema", "schema": schema}},
     });
+    if sampling.caching {
+        body["system"] =
+            json!([{"type":"text","text":instruction,"cache_control":{"type":"ephemeral"}}]);
+    }
+    if sampling.thinking {
+        body["thinking"] = json!({"type":"adaptive"});
+    }
     sampling_members(
         sampling,
         body.as_object_mut().expect("the body is an object"),
@@ -297,6 +306,8 @@ mod tests {
 
     fn sampling() -> Sampling {
         Sampling {
+            caching: false,
+            thinking: false,
             temperature: Some(0.0),
             top_p: None,
             max_tokens: 512,

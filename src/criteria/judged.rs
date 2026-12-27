@@ -19,7 +19,13 @@ use crate::model::Outcome;
 
 type ErasedRubric = dyn Fn(&dyn Any) -> Option<String> + Send + Sync;
 type ErasedInputCheck<T> = dyn Fn(&dyn Any, &T) -> Outcome + Send + Sync;
-type ResponsePart<O> = Box<dyn Fn(&O) -> String + Send + Sync>;
+#[derive(Debug)]
+pub(super) enum SubjectFailure {
+    Transform(crate::model::ContractViolation),
+    Selection(crate::model::ContractViolation),
+}
+type ResponsePart<O> =
+    Box<dyn Fn(&O, &mut super::view::Cache) -> Result<String, SubjectFailure> + Send + Sync>;
 
 /// A rubric drawn from each input: made by a contract with
 /// [`ServiceContract::rubric`](crate::service_contract::ServiceContract::rubric).
@@ -138,8 +144,32 @@ impl Judging {
     pub fn response<O>(self, part: impl Fn(&O) -> String + Send + Sync + 'static) -> JudgedPart<O> {
         JudgedPart {
             judge: self.judge,
-            response: Box::new(part),
+            response: Box::new(move |v, _| Ok(part(v))),
+            policy: super::CheckPolicy::default(),
             rubric: None,
+        }
+    }
+
+    /// Select the material for a judge from a cached response view.
+    #[must_use]
+    pub fn view<O, V: 'static>(
+        self,
+        view: super::SharedView<O, V>,
+        select: impl Fn(&V) -> Result<String, crate::model::ContractViolation> + Send + Sync + 'static,
+    ) -> JudgedPart<O>
+    where
+        O: 'static,
+    {
+        JudgedPart {
+            judge: self.judge,
+            response: Box::new(move |output, cache| {
+                let subject = view
+                    .value(output, cache)
+                    .map_err(SubjectFailure::Transform)?;
+                select(subject.as_ref()).map_err(SubjectFailure::Selection)
+            }),
+            rubric: None,
+            policy: super::CheckPolicy::default(),
         }
     }
 
@@ -161,11 +191,19 @@ impl fmt::Debug for Judging {
 /// A judge, the part of the response it reads, and optionally a rubric.
 pub struct JudgedPart<O> {
     pub(crate) judge: Arc<dyn Judge>,
-    pub(crate) response: ResponsePart<O>,
+    pub(super) response: ResponsePart<O>,
+    pub(crate) policy: super::CheckPolicy,
     pub(crate) rubric: Option<RubricSource>,
 }
 
 impl<O> JudgedPart<O> {
+    /// Attach declaration identity, optionality and input applicability.
+    #[must_use]
+    pub fn scoped(mut self, policy: super::CheckPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
     /// The judge is given a rubric drawn from each input.
     #[must_use]
     pub fn rubric(mut self, source: RubricSource) -> Self {
@@ -221,6 +259,9 @@ mod tests {
     fn the_whole_response_is_read_as_text() {
         let judge = ScriptedJudge::named("j").answering(|_| Judgement::pass());
         let part: JudgedPart<String> = Judging::by(judge).whole_response();
-        assert_eq!((part.response)(&"text".to_owned()), "text");
+        assert_eq!(
+            (part.response)(&"text".to_owned(), &mut super::super::view::Cache::new()).unwrap(),
+            "text"
+        );
     }
 }

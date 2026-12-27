@@ -5,12 +5,14 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub(super) struct Criteria {
+    judges: Vec<(syn::Ident, syn::Expr)>,
     pub views: Vec<(syn::Ident, syn::Expr)>,
     pub rows: Vec<Row>,
 }
 pub(super) struct Row {
     pub name: String,
     pub target: Target,
+    threshold_origin: Option<syn::Ident>,
     pub checks: Vec<Check>,
     pub slack: Option<Slack>,
 }
@@ -25,6 +27,7 @@ pub(super) enum Slack {
 }
 pub(super) struct Check {
     pub op: Op,
+    judge_id: Option<syn::Ident>,
     pub origin: String,
     pub input: Option<usize>,
     pub optional: bool,
@@ -34,6 +37,10 @@ pub(super) struct Check {
     selector: Option<String>,
 }
 pub(super) enum Op {
+    Judge {
+        name: String,
+        rubric: Option<String>,
+    },
     Contains(String),
     Equals(String),
     NotEquals(String),
@@ -63,6 +70,7 @@ fn extension(
 impl Op {
     pub const fn label(&self) -> &'static str {
         match self {
+            Self::Judge { .. } => "judge",
             Self::Contains(_) => "contains",
             Self::Equals(_) => "equals",
             Self::NotEquals(_) => "not-equals",
@@ -122,13 +130,20 @@ fn check(
                     | "path"
                     | "is"
                     | "is-null"
+                    | "judge"
+                    | "rubric"
                     | "optional"
             )
         {
             return Err(diagnostic(format!("{origin}.{key}: lowering unavailable")));
         }
     }
-    let op = if form.get("contains").is_some() {
+    let op = if let Some(name) = form["judge"].as_str() {
+        Op::Judge {
+            name: name.to_owned(),
+            rubric: form["rubric"].as_str().map(str::to_owned),
+        }
+    } else if form.get("contains").is_some() {
         Op::Contains(required_text("contains")?)
     } else if form.get("not-equals").is_some() {
         Op::NotEquals(required_text("not-equals")?)
@@ -177,6 +192,7 @@ fn check(
     }
     Ok(Check {
         op,
+        judge_id: None,
         origin,
         input,
         selected_view: view.is_some(),
@@ -245,7 +261,11 @@ impl Criteria {
                 .flat_map(|row| &row.checks)
                 .any(|check| check.view.as_ref() == Some(id))
         });
-        Ok(Self { views, rows })
+        Ok(Self {
+            views,
+            rows,
+            judges: Vec::new(),
+        })
     }
 }
 impl Row {
@@ -287,6 +307,7 @@ impl Row {
         for key in [
             "name",
             "threshold",
+            "threshold-origin",
             "zero-failures",
             "optional-slack",
             "postconditions",
@@ -332,9 +353,19 @@ impl Row {
         if name.is_empty() {
             return Err(diagnostic("criterion name must be non-empty"));
         }
+        let threshold_origin = source["threshold-origin"]
+            .as_str()
+            .map(|o| match o {
+                "policy" => Ok(quote::format_ident!("Policy")),
+                "slo" => Ok(quote::format_ident!("Slo")),
+                "sla" => Ok(quote::format_ident!("Sla")),
+                _ => Err(diagnostic("invalid threshold-origin")),
+            })
+            .transpose()?;
         Ok(Self {
             name,
             target,
+            threshold_origin,
             checks,
             slack,
         })
@@ -342,6 +373,30 @@ impl Row {
 }
 
 impl Criteria {
+    pub fn resolve_judges(&mut self, services: &syntax::Services) -> Result<(), Diagnostic> {
+        let mut resolved = BTreeMap::new();
+        for check in self.rows.iter_mut().flat_map(|r| &mut r.checks) {
+            if let Op::Judge { name, .. } = &check.op {
+                let id = if let Some(id) = resolved.get(name) {
+                    id
+                } else {
+                    let definition = services
+                        .services
+                        .get(name)
+                        .ok_or_else(|| Diagnostic::MissingService(name.clone()))?;
+                    let builder = super::judge::builder(name, definition)?;
+                    let id = quote::format_ident!("judge_{}", self.judges.len());
+                    self.judges.push((id.clone(), builder));
+                    resolved.entry(name.clone()).or_insert(id)
+                };
+                check.judge_id = Some(id.clone());
+            }
+        }
+        Ok(())
+    }
+    pub fn judged(&self) -> bool {
+        !self.judges.is_empty()
+    }
     pub fn rust(&self) -> syn::Expr {
         let views = self
             .views
@@ -350,8 +405,11 @@ impl Criteria {
                 syn::parse_quote!(let #id = ::feotest::criteria::SharedView::new(#transform);)
             })
             .collect::<Vec<_>>();
+        let judges = self.judges.iter().map(|(id, builder)| -> syn::Stmt {
+            syn::parse_quote!(let #id: ::std::sync::Arc<dyn ::feotest::judging::Judge> = #builder;)
+        });
         let rows = self.rows.iter().map(Row::rust).collect::<Vec<_>>();
-        syn::parse_quote!({ #(#views)* ::feotest::criteria::Criteria::of([#(#rows),*]) })
+        syn::parse_quote!({ #(#judges)* #(#views)* ::feotest::criteria::Criteria::of([#(#rows),*]) })
     }
 }
 impl Row {
@@ -386,7 +444,7 @@ impl Row {
         for check in &self.checks {
             chain = check.rust(&chain, self.checks.len() > 1 || self.slack.is_some());
         }
-        syn::parse_quote!(#chain.build())
+        self.threshold_origin.as_ref().map_or_else(||syn::parse_quote!(#chain.build()), |origin|syn::parse_quote!(#chain.build().with_threshold_origin(::feotest::model::ThresholdOrigin::#origin)))
     }
 }
 impl Check {
@@ -403,6 +461,22 @@ impl Check {
         }
         if let Some(i) = self.input {
             policy = syn::parse_quote!(#policy.when(|input:&Input|input.ordinal==#i));
+        }
+        if let Op::Judge { rubric, .. } = &self.op {
+            let id = self.judge_id.as_ref().expect("resolved judge");
+            let judge: syn::Expr = syn::parse_quote!(::feotest::criteria::Judging::by(#id.clone()));
+            let registered = self.registered;
+            let mut part: syn::Expr = self.view.as_ref().map_or_else(||syn::parse_quote!(#judge.whole_response()),|view| {
+                let path: syn::Expr = self
+                    .selector
+                    .as_ref()
+                    .map_or_else(|| syn::parse_quote!(None), |s| syn::parse_quote!(Some(#s)));
+                syn::parse_quote!(#judge.view(#view.clone(),::feotest::criteria::json::judge_subject(#path,#registered)))
+            });
+            if let Some(text) = rubric {
+                part = syn::parse_quote!(#part.rubric(self.rubric(|_|Some(#text.to_owned()))));
+            }
+            return syn::parse_quote!(#chain.judged(#part.scoped(#policy)));
         }
         let predicate: syn::Expr = match &self.op {
             Op::Custom(path) => syn::parse_quote!(#path),
@@ -428,7 +502,7 @@ impl Check {
                     Op::OneOf(items) => {
                         syn::parse_quote!(::feotest::criteria::json::Comparison::OneOf(&[#(#items),*]))
                     }
-                    Op::Custom(_) | Op::Parses => unreachable!(),
+                    Op::Custom(_) | Op::Parses | Op::Judge { .. } => unreachable!(),
                 };
                 let selector: syn::Expr = self.selector.as_ref().map_or_else(
                     || syn::parse_quote!(None),

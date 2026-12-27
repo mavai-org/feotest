@@ -95,7 +95,9 @@ let result = ProbabilisticTest::for_contract(MyServiceContract::new())
 assert!(result.passed());
 ```
 
-For a complete worked example, see
+The [declarative health advisor](examples/health-advisor/README.md) compiles a YAML contract and services into Rust and exercises a custom safety judge and a stock relevance judge on loopback.
+
+For additional worked examples, see
 [feotest-examples](https://github.com/mavai-org/feotest-examples).
 
 ## Operational approaches

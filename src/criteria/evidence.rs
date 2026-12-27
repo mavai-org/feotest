@@ -90,6 +90,7 @@ impl Evidence {
         }
         for judge in result.judge_checks() {
             let state = match judge.outcome() {
+                JudgeCheckOutcome::Skipped if judge.selection_failed => CheckState::Failed,
                 JudgeCheckOutcome::Skipped => CheckState::Skipped,
                 JudgeCheckOutcome::Undelivered(_) => CheckState::Undelivered,
                 JudgeCheckOutcome::Judged(Judgement::Pass { .. }) => CheckState::Passed,
@@ -97,7 +98,7 @@ impl Evidence {
                 JudgeCheckOutcome::Judged(Judgement::CannotJudge { .. }) => CheckState::CannotJudge,
             };
             self.checks
-                .entry((index, judge.judge().to_owned().into()))
+                .entry((index, judge.identity.clone()))
                 .or_default()
                 .record(state);
         }

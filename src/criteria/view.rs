@@ -23,7 +23,7 @@ impl<O, V: 'static> SharedView<O, V> {
         Self(Arc::new(transform))
     }
 
-    fn value(&self, output: &O, cache: &mut Cache) -> Result<Rc<V>, ContractViolation> {
+    pub(super) fn value(&self, output: &O, cache: &mut Cache) -> Result<Rc<V>, ContractViolation> {
         // Each declaration owns its allocation for the lifetime of the criteria.
         // Only this evaluation borrows the cache; no sample can see another's result.
         let key = Arc::as_ptr(&self.0).cast::<()>() as usize;

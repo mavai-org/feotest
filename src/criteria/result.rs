@@ -31,6 +31,9 @@ pub enum JudgeCheckOutcome {
 /// One judged check's result on one sample.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JudgeCheck {
+    pub(super) selection_failed: bool,
+    pub(crate) started: Option<std::time::Instant>,
+    pub(super) identity: super::policy::Identity,
     judge: String,
     fingerprint: String,
     outcome: JudgeCheckOutcome,
@@ -38,13 +41,16 @@ pub struct JudgeCheck {
 }
 
 impl JudgeCheck {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         judge: String,
         fingerprint: String,
         outcome: JudgeCheckOutcome,
         attempts: u32,
     ) -> Self {
         Self {
+            selection_failed: false,
+            started: None,
+            identity: judge.clone().into(),
             judge,
             fingerprint,
             outcome,

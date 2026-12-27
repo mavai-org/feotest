@@ -9,7 +9,7 @@ use super::{CheckPolicy, OptionalSlack, policy::Identity};
 use std::sync::Arc;
 
 use crate::criteria::criterion::Reach;
-use crate::criteria::judged::{InputCheck, JudgedPart};
+use crate::criteria::judged::{InputCheck, JudgedPart, SubjectFailure};
 use crate::criteria::result::{CriterionSampleResult, JudgeCheck, JudgeCheckOutcome};
 use crate::judging::{Judge, JudgeDefect, JudgeFailure, JudgeRequest, Judgement, RubricUse};
 use crate::model::{ContractViolation, Outcome};
@@ -66,10 +66,10 @@ impl<V> Check<V> {
     }
 
     pub(super) fn policy(&self) -> CheckPolicy {
-        if let Self::Scoped { policy, .. } | Self::View { policy, .. } = self {
-            policy.clone()
-        } else {
-            CheckPolicy::default()
+        match self {
+            Self::Scoped { policy, .. } | Self::View { policy, .. } => policy.clone(),
+            Self::Judged(part) => part.policy.clone(),
+            _ => CheckPolicy::default(),
         }
     }
 
@@ -90,22 +90,10 @@ pub struct Applicable<'a, V> {
 
 impl<'a, V> Applicable<'a, V> {
     pub fn new(checks: &'a [Check<V>], input: Option<&dyn std::any::Any>) -> Self {
-        let scoped = checks
-            .iter()
-            .any(|c| matches!(c,Check::Scoped{policy,..} | Check::View{policy,..} if policy.reads_input()));
+        let scoped = checks.iter().any(|c| c.policy().reads_input());
         Self {
             checks,
-            mask: scoped.then(|| {
-                checks
-                    .iter()
-                    .map(|c| match c {
-                        Check::Scoped { policy, .. } | Check::View { policy, .. } => {
-                            policy.applies(input)
-                        }
-                        _ => true,
-                    })
-                    .collect()
-            }),
+            mask: scoped.then(|| checks.iter().map(|c| c.policy().applies(input)).collect()),
         }
     }
     fn iter(&self) -> impl Iterator<Item = &Check<V>> {
@@ -115,9 +103,7 @@ impl<'a, V> Applicable<'a, V> {
             .filter_map(|(i, c)| self.mask.as_ref().is_none_or(|mask| mask[i]).then_some(c))
     }
     pub fn optional_count(&self) -> usize {
-        self.iter()
-            .filter(|c| matches!(c,Check::Scoped{policy,..} | Check::View{policy,..} if policy.optional))
-            .count()
+        self.iter().filter(|c| c.policy().optional).count()
     }
 }
 /// What a criterion's checks have found on one sample so far.
@@ -139,13 +125,16 @@ impl Tally {
             ..Self::default()
         }
     }
+    fn condition_failure(&mut self, optional: bool, violation: ContractViolation) {
+        if optional && self.allowance > 0 {
+            self.allowance -= 1;
+        } else {
+            self.violate(violation);
+        }
+    }
     fn deterministic(&mut self, identity: Identity, outcome: Outcome) {
         let state = if let Err(v) = outcome {
-            if identity.optional && self.allowance > 0 {
-                self.allowance -= 1;
-            } else {
-                self.violate(v);
-            }
+            self.condition_failure(identity.optional, v);
             super::evidence::CheckState::Failed
         } else {
             super::evidence::CheckState::Passed
@@ -214,7 +203,12 @@ pub fn run_checks<V>(
                 let input = reach.input.unwrap_or_else(|| needs_input(criterion, name));
                 tally.deterministic(name.clone().into(), check.check(input, value));
             }
-            Check::Judged(part) => ask(criterion, part, value, reach, tally)?,
+            Check::Judged(part) => {
+                ask(criterion, part, value, reach, tally)?;
+                if let Some(record) = tally.judge_checks.last_mut() {
+                    record.identity = part.policy.identity(part.judge.name().into());
+                }
+            }
         }
     }
     Ok(())
@@ -229,8 +223,12 @@ pub fn skip_judges<V>(checks: &Applicable<'_, V>, tally: &mut Tally) {
             super::evidence::CheckState::Skipped,
         ));
     }
-    for judge in checks.iter().filter_map(Check::judge) {
-        tally.judge_checks.push(skipped(judge.as_ref()));
+    for check in checks.iter() {
+        if let Some(judge) = check.judge() {
+            let mut record = skipped(judge.as_ref());
+            record.identity = check.policy().identity(check.name());
+            tally.judge_checks.push(record);
+        }
     }
 }
 
@@ -265,16 +263,36 @@ fn ask<V>(
             judge.name()
         )
     };
-    let mut request = JudgeRequest::new(judged_input, (part.response)(value));
+    let response = match (part.response)(value, &mut reach.views) {
+        Ok(text) => text,
+        Err(SubjectFailure::Selection(violation)) => {
+            tally.condition_failure(part.policy.optional, violation);
+            let mut record = skipped(judge);
+            record.selection_failed = true;
+            tally.judge_checks.push(record);
+            return Ok(());
+        }
+        Err(SubjectFailure::Transform(violation)) => {
+            tally.failed_transform = true;
+            tally.violate(violation);
+            tally.judge_checks.push(skipped(judge));
+            return Ok(());
+        }
+    };
+    let mut request = JudgeRequest::new(judged_input, response);
     if let Some(rubric) = rubric {
         request = request.with_rubric(rubric);
     }
+    let start = judge.time_budget().map(|_| std::time::Instant::now());
     let (outcome, attempts) = match judge.judge(&request, reach.tokens) {
         Ok(judged) => {
             let attempts = judged.attempts();
             let judgement = judged.into_judgement();
             if let Judgement::Fail { explanation } = &judgement {
-                tally.violate(ContractViolation::new(judge.name(), explanation.clone()));
+                tally.condition_failure(
+                    part.policy.optional,
+                    ContractViolation::new(judge.name(), explanation.clone()),
+                );
             }
             (JudgeCheckOutcome::Judged(judgement), attempts)
         }
@@ -286,12 +304,14 @@ fn ask<V>(
             return Err(JudgeDefect::new(criterion, judge, defect));
         }
     };
-    tally.judge_checks.push(JudgeCheck::new(
+    let mut record = JudgeCheck::new(
         judge.name().to_owned(),
         judge.fingerprint().to_owned(),
         outcome,
         attempts,
-    ));
+    );
+    record.started = start;
+    tally.judge_checks.push(record);
     Ok(())
 }
 

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use crate::controls::{ExecutionConfig, PacingConfig, TokenRecorder};
 use crate::criteria::{CriterionCounts, CriterionTarget};
 use crate::experiment::engine::{
-    ContractExecutionResult, ExecutionEngine, judge_budgets, sample_contract,
+    ContractExecutionResult, ExecutionEngine, judge_limits, sample_contract,
 };
 use crate::experiment::judgement::{self, JudgementState, NormativeJudgement};
 use crate::service_contract::{JudgeIdentity, ServiceContract, require_judged_input};
@@ -199,12 +199,12 @@ where
         }
 
         let token_recorder = TokenRecorder::new();
-        let result = ExecutionEngine::run_contract(
+        let result = ExecutionEngine::run_with_limits(
             &self.config,
             self.inputs,
             &token_recorder,
             crate::controls::run::current(),
-            &judge_budgets(&criteria),
+            &judge_limits(&criteria),
             |input: &T::Input| sample_contract(&service_contract, &criteria, input),
         )
         .unwrap_or_else(|abort| {

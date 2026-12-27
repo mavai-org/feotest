@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "health-advisor"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+feotest = { path = "../..", features = ["language-model-judge"] }
+
+[build-dependencies]
+feotest-build = { path = "../../feotest-build" }
+
+[dev-dependencies]
+mavai-mock-lm = "=0.1.0"

@@ -296,3 +296,68 @@ mod stock_tests {
         }
     }
 }
+
+/// Select one judge subject per trial. A multi-match path sends one array.
+///
+/// # Panics
+/// Panics for a selector which has not passed compiler validation.
+pub fn judge_subject<V: Any>(
+    path: Option<&str>,
+    registered: bool,
+) -> impl Fn(&V) -> Result<String, ContractViolation> + use<V> {
+    let json_path = path
+        .filter(|p| p.starts_with('$'))
+        .map(JsonPath::parse)
+        .transpose()
+        .expect("validated JSONPath");
+    let xpath = path.filter(|p| !p.starts_with('$')).map(str::to_owned);
+    move |view| {
+        let view = view as &dyn Any;
+        let selected = if let Some(expr) = &xpath {
+            let doc = view
+                .downcast_ref::<XmlDocument>()
+                .ok_or_else(|| ContractViolation::new("judge", "XPath needs XML"))?;
+            let expression = Factory::new()
+                .build(expr)
+                .expect("validated XPath")
+                .expect("nonempty XPath");
+            match expression
+                .evaluate(&Context::new(), doc.as_document().root())
+                .map_err(|e| ContractViolation::new("judge", e.to_string()))?
+            {
+                XPathValue::Nodeset(nodes) => nodes
+                    .document_order()
+                    .into_iter()
+                    .map(|n| Value::String(n.string_value()))
+                    .collect(),
+                value => vec![Value::String(value.string())],
+            }
+        } else if let Some(doc) = view.downcast_ref::<Value>() {
+            if registered && json_path.is_some() && !(doc.is_object() || doc.is_array()) {
+                return Err(ContractViolation::new(
+                    "judge",
+                    "registered JSONPath view must return a mapping or sequence",
+                ));
+            }
+            json_path.as_ref().map_or_else(
+                || vec![doc.clone()],
+                |p| p.query(doc).all().into_iter().cloned().collect(),
+            )
+        } else if let Some(text) = view
+            .downcast_ref::<String>()
+            .filter(|_| json_path.is_none())
+        {
+            return Ok(text.clone());
+        } else {
+            return Err(ContractViolation::new(
+                "judge",
+                "selection needs a compatible view",
+            ));
+        };
+        Ok(match selected.as_slice() {
+            [Value::String(text)] => text.clone(),
+            [value] => value.to_string(),
+            values => serde_json::to_string(values).expect("JSON values serialise"),
+        })
+    }
+}

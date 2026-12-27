@@ -15,16 +15,19 @@ pub fn resolve(
     config: &serde_yaml::Value,
     bindings: &[Binding<'_>],
 ) -> Result<Resolved, Diagnostic> {
-    let registration = bindings
-        .iter()
-        .find(|b| b.namespace == "model-adapter")
-        .ok_or_else(|| {
-            Diagnostic::Services(format!(
-                "services.{name}: language-model needs a language_model_adapter registration"
-            ))
-        })?;
-    let path = syn::parse_str(registration.path)
-        .map_err(|e| Diagnostic::Registration(format!("language-model adapter: {e}")))?;
+    let registration = bindings.iter().find(|b| b.namespace == "model-adapter");
+    let (path, signature) = if let Some(adapter) = registration {
+        (
+            syn::parse_str(adapter.path)
+                .map_err(|e| Diagnostic::Registration(format!("language-model adapter: {e}")))?,
+            Signature::Structured,
+        )
+    } else {
+        (
+            parse_quote!(::feotest::judging::text_service),
+            Signature::Text,
+        )
+    };
     let config = serde_json::to_value(config).map_err(|e| Diagnostic::Services(e.to_string()))?;
     let prompt = config["system-prompt"].as_str().ok_or_else(|| {
         Diagnostic::Services(format!(
@@ -50,29 +53,14 @@ pub fn resolve(
     let deadline = config["deadline-ms"].as_u64().unwrap_or(600_000);
     let attempts = config["retry"]["attempts"].as_u64().unwrap_or(1);
     let delay = config["retry"]["delay-ms"].as_u64().unwrap_or(0);
-    let caps: Vec<_> = config["capabilities"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|v| {
-            identifier(match v.as_str() {
-                Some("image-input") => "ImageInput",
-                Some("document-input") => "DocumentInput",
-                Some("audio-input") => "AudioInput",
-                Some("prompt-caching") => "PromptCaching",
-                Some("response-schema") => "ResponseSchema",
-                Some("thinking") => "Thinking",
-                _ => unreachable!("schema-checked capability"),
-            })
-        })
-        .collect();
+    let caps = capabilities(&config);
     let schema = optional(config.get("response-schema").map(|v| -> Expr {
         let json = v.to_string();
         parse_quote!(#json.parse().expect("validated response schema"))
     }));
     let argument = parse_quote!({
-        use ::feotest::service_contract::model_configuration::{ModelConfiguration,ModelProvider,Capability};
-        ModelConfiguration{provider:ModelProvider::#provider,system_prompt:#prompt,model:#model,temperature:#temperature,top_p:#top_p,adaptive_thinking:#thinking,prompt_caching:#caching,max_tokens:#max,deadline: ::std::time::Duration::from_millis(#deadline),capabilities:&[#(Capability::#caps),*],response_schema:#schema,attempts:#attempts,retry_delay: ::std::time::Duration::from_millis(#delay)}
+        use ::feotest::service_contract::model_configuration::{ModelConfiguration,ModelProvider};
+        ModelConfiguration{provider:ModelProvider::#provider,system_prompt:#prompt,model:#model,temperature:#temperature,top_p:#top_p,adaptive_thinking:#thinking,prompt_caching:#caching,max_tokens:#max,deadline: ::std::time::Duration::from_millis(#deadline),capabilities:&[#(::feotest::service_contract::model_configuration::Capability::#caps),*],response_schema:#schema,attempts:#attempts,retry_delay: ::std::time::Duration::from_millis(#delay)}
     });
     let factors = config
         .as_object()
@@ -92,7 +80,7 @@ pub fn resolve(
         name: name.into(),
         kind: "language-model".into(),
         path,
-        signature: Signature::Structured,
+        signature,
         arguments: Some(vec![argument]),
         factors,
         controls: None,
@@ -100,7 +88,7 @@ pub fn resolve(
     })
 }
 
-fn check_sampling(name: &str, config: &Value) -> Result<(), Diagnostic> {
+pub(super) fn check_sampling(name: &str, config: &Value) -> Result<(), Diagnostic> {
     let vendor = config["provider"].as_str().unwrap_or("generic");
     if vendor == "apertus" && config.get("response-schema").is_some() {
         return Err(Diagnostic::Services(format!(
@@ -123,4 +111,23 @@ fn check_sampling(name: &str, config: &Value) -> Result<(), Diagnostic> {
         )));
     }
     Ok(())
+}
+
+pub(super) fn capabilities(config: &Value) -> Vec<syn::Ident> {
+    config["capabilities"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|v| {
+            identifier(match v.as_str() {
+                Some("image-input") => "ImageInput",
+                Some("document-input") => "DocumentInput",
+                Some("audio-input") => "AudioInput",
+                Some("prompt-caching") => "PromptCaching",
+                Some("response-schema") => "ResponseSchema",
+                Some("thinking") => "Thinking",
+                _ => unreachable!("schema-checked capability"),
+            })
+        })
+        .collect()
 }
