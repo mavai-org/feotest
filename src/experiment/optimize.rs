@@ -76,6 +76,16 @@ pub trait FactorMutator<F>: Send + Sync {
     fn mutate(&self, current: &F, history: &[IterationRecord<F>]) -> F;
 }
 
+/// Proposal made after an observed iteration.
+pub enum Proposal<F> {
+    /// Measure another factor.
+    Next(F),
+    /// Finish, optionally with pooled evidence.
+    Stop(Option<Box<crate::spec::optimization::Selection>>),
+}
+
+type Proposer<F> = Box<dyn FnMut(&F, &[IterationRecord<F>]) -> Proposal<F> + Send + Sync>;
+
 /// Whether to maximise or minimise the score.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Objective {
@@ -98,6 +108,8 @@ pub enum TerminationReason {
     MaxIterations,
     /// The no-improvement window elapsed without a new best score.
     NoImprovement,
+    /// The stepper completed its walk.
+    StepperComplete,
     /// A wall-clock time budget expired.
     TimeBudget,
     /// A token budget was exhausted.
@@ -113,6 +125,7 @@ impl TerminationReason {
         match self {
             Self::MaxIterations => "MAX_ITERATIONS",
             Self::NoImprovement => "NO_IMPROVEMENT",
+            Self::StepperComplete => "STEPPER_COMPLETE",
             Self::TimeBudget => "TIME_BUDGET",
             Self::TokenBudget => "TOKEN_BUDGET",
             Self::ScoreThresholdReached => "SCORE_THRESHOLD_REACHED",
@@ -161,6 +174,7 @@ pub struct IterationRecord<F> {
     score: f64,
     successes: u32,
     failures: u32,
+    pub(crate) trials: u32,
 }
 
 impl<F> IterationRecord<F> {
@@ -265,7 +279,7 @@ pub struct OptimizeExperiment<'a, F, T: ServiceContract> {
     initial_factor: F,
     factory: ServiceContractFactory<'a, F, T>,
     scorer: Box<dyn Scorer>,
-    mutator: Box<dyn FactorMutator<F>>,
+    mutator: Proposer<F>,
     objective: Objective,
     samples_per_iteration: u32,
     max_iterations: u32,
@@ -295,7 +309,7 @@ where
     ///
     /// Panics if a service invocation yields a defect (a transport failure or a
     /// caught panic) — a defect aborts the experiment.
-    pub fn run(self) -> OptimizeResult<F> {
+    pub fn run(mut self) -> OptimizeResult<F> {
         let mut history: Vec<IterationRecord<F>> = Vec::new();
         let mut observations: Vec<IterationObservation> = Vec::new();
         let mut current_factor = self.initial_factor.clone();
@@ -304,12 +318,14 @@ where
         let mut no_improvement_count = 0u32;
         let mut termination_reason = TerminationReason::MaxIterations;
 
+        let mut selection = None;
         for iteration in 0..self.max_iterations {
             let service_contract = (self.factory)(&current_factor);
             let criteria = service_contract.criteria();
             require_judged_input(&service_contract, &criteria, self.inputs);
 
-            let config = ExecutionConfig::new(self.samples_per_iteration);
+            let config =
+                service_contract.configure_run(ExecutionConfig::new(self.samples_per_iteration));
             let recorder = TokenRecorder::new();
 
             let mut projections = Vec::new();
@@ -345,6 +361,7 @@ where
                 score,
                 successes: result.summary().successes(),
                 failures: result.summary().failures(),
+                trials: result.summary().samples_executed(),
             });
             observations.push(IterationObservation {
                 execution: result,
@@ -371,7 +388,14 @@ where
             }
 
             if iteration + 1 < self.max_iterations {
-                current_factor = self.mutator.mutate(&current_factor, &history);
+                match (self.mutator)(&current_factor, &history) {
+                    Proposal::Next(next) => current_factor = next,
+                    Proposal::Stop(result) => {
+                        selection = result.map(|value| *value);
+                        termination_reason = TerminationReason::StepperComplete;
+                        break;
+                    }
+                }
             }
         }
 
@@ -384,6 +408,7 @@ where
             observations,
             best_iteration,
             best_score,
+            selection,
             termination_reason,
         }
     }
@@ -407,7 +432,7 @@ pub struct OptimizeExperimentBuilder<'a, F, T: ServiceContract> {
     initial_factor: Option<F>,
     factory: Option<ServiceContractFactory<'a, F, T>>,
     scorer: Option<Box<dyn Scorer>>,
-    mutator: Option<Box<dyn FactorMutator<F>>>,
+    mutator: Option<Proposer<F>>,
     objective: Objective,
     samples_per_iteration: Option<u32>,
     max_iterations: u32,
@@ -475,7 +500,19 @@ impl<'a, F, T: ServiceContract> OptimizeExperimentBuilder<'a, F, T> {
     /// Sets the factor-mutation strategy.
     #[must_use]
     pub fn mutator(mut self, mutator: impl FactorMutator<F> + 'static) -> Self {
-        self.mutator = Some(Box::new(mutator));
+        self.mutator = Some(Box::new(move |current, history| {
+            Proposal::Next(mutator.mutate(current, history))
+        }));
+        self
+    }
+
+    /// Sets a stateful stepper which may finish before the iteration cap.
+    #[must_use]
+    pub fn stepper(
+        mut self,
+        propose: impl FnMut(&F, &[IterationRecord<F>]) -> Proposal<F> + Send + Sync + 'static,
+    ) -> Self {
+        self.mutator = Some(Box::new(propose));
         self
     }
 
@@ -586,6 +623,7 @@ pub struct OptimizeResult<F> {
     observations: Vec<IterationObservation>,
     best_iteration: Option<u32>,
     best_score: Option<f64>,
+    pub(crate) selection: Option<crate::spec::optimization::Selection>,
     termination_reason: TerminationReason,
 }
 

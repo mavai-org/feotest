@@ -74,6 +74,7 @@ use crate::model::{ContractViolation, Undelivered};
 /// evaluated independently on every sample.
 pub struct Criteria<O> {
     criteria: Vec<Criterion<O>>,
+    opportunistic_empirical: bool,
 }
 
 impl<O: 'static> Criteria<O> {
@@ -95,7 +96,44 @@ impl<O: 'static> Criteria<O> {
         }
         Self {
             criteria: criteria.into(),
+            opportunistic_empirical: false,
         }
+    }
+
+    /// In test mode admit empirical criteria only when matching measurements exist.
+    #[must_use]
+    pub const fn with_opportunistic_empirical(mut self) -> Self {
+        self.opportunistic_empirical = true;
+        self
+    }
+
+    pub(crate) fn admit_empirical(
+        &mut self,
+        measured: impl Fn(&str) -> bool,
+        warnings: &mut Vec<crate::model::Warning>,
+    ) {
+        if self.opportunistic_empirical {
+            self.criteria.retain(|c| {
+                if matches!(c.target(), CriterionTarget::EmpiricalRate) && !measured(c.name()) {
+                    warnings.push(crate::model::Warning::new("EMPIRICAL_CRITERION_SKIPPED",
+                        format!("Skipped {}: measure this contract and input corpus before testing this criterion.", c.name())));
+                    return false;
+                }
+                true
+            });
+            assert!(
+                !self.criteria.is_empty(),
+                "no admissible test criterion: measure a matching baseline first"
+            );
+        }
+    }
+
+    pub(crate) fn contract_ref_of(&self, name: &str) -> Option<&str> {
+        self.criteria
+            .iter()
+            .find(|c| c.name() == name)?
+            .contract_ref
+            .as_deref()
     }
 
     /// Evaluates every criterion against one sample's output and the optional
@@ -281,6 +319,7 @@ impl<O> std::fmt::Debug for Criteria<O> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Criteria")
             .field("criteria", &self.criteria)
+            .field("opportunistic_empirical", &self.opportunistic_empirical)
             .finish()
     }
 }
@@ -300,6 +339,18 @@ mod tests {
 
     fn fails(check: &'static str) -> impl Fn(&String) -> crate::model::Outcome {
         move |_: &String| Err(ContractViolation::new(check, "forced failure"))
+    }
+
+    #[test]
+    #[should_panic(expected = "no admissible test criterion: measure a matching baseline first")]
+    fn a_declarative_test_requires_at_least_one_admissible_criterion() {
+        let mut criteria = Criteria::<String>::of([Criterion::empirical()
+            .pass_rate()
+            .name("unmeasured")
+            .satisfies("present", passes)
+            .build()])
+        .with_opportunistic_empirical();
+        criteria.admit_empirical(|_| false, &mut Vec::new());
     }
 
     #[test]

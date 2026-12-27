@@ -7,6 +7,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+serde_yaml = "0.9"
 feotest = { path = "../../.." }
 
 [build-dependencies]

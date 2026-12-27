@@ -13,6 +13,7 @@ pub(super) struct Row {
     pub name: String,
     pub target: Target,
     threshold_origin: Option<syn::Ident>,
+    contract_ref: Option<String>,
     pub checks: Vec<Check>,
     pub slack: Option<Slack>,
 }
@@ -308,6 +309,7 @@ impl Row {
             "name",
             "threshold",
             "threshold-origin",
+            "contract-ref",
             "zero-failures",
             "optional-slack",
             "postconditions",
@@ -366,6 +368,7 @@ impl Row {
             name,
             target,
             threshold_origin,
+            contract_ref: source["contract-ref"].as_str().map(str::to_owned),
             checks,
             slack,
         })
@@ -409,7 +412,12 @@ impl Criteria {
             syn::parse_quote!(let #id: ::std::sync::Arc<dyn ::feotest::judging::Judge> = #builder;)
         });
         let rows = self.rows.iter().map(Row::rust).collect::<Vec<_>>();
-        syn::parse_quote!({ #(#judges)* #(#views)* ::feotest::criteria::Criteria::of([#(#rows),*]) })
+        let admission = self
+            .rows
+            .iter()
+            .any(|r| matches!(r.target, Target::Empirical))
+            .then(|| quote::quote!(.with_opportunistic_empirical()));
+        syn::parse_quote!({ #(#judges)* #(#views)* ::feotest::criteria::Criteria::of([#(#rows),*]) #admission })
     }
 }
 impl Row {
@@ -444,7 +452,15 @@ impl Row {
         for check in &self.checks {
             chain = check.rust(&chain, self.checks.len() > 1 || self.slack.is_some());
         }
-        self.threshold_origin.as_ref().map_or_else(||syn::parse_quote!(#chain.build()), |origin|syn::parse_quote!(#chain.build().with_threshold_origin(::feotest::model::ThresholdOrigin::#origin)))
+        let origin = self
+            .threshold_origin
+            .as_ref()
+            .map(|o| quote::quote!(.with_threshold_origin(::feotest::model::ThresholdOrigin::#o)));
+        let reference = self
+            .contract_ref
+            .as_ref()
+            .map(|r| quote::quote!(.with_contract_ref(#r)));
+        syn::parse_quote!(#chain.build() #origin #reference)
     }
 }
 impl Check {

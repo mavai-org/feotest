@@ -5,6 +5,13 @@ use crate::syntax::Definition;
 use syn::{Expr, parse_quote};
 
 pub fn builder(name: &str, definition: &Definition) -> Result<Expr, Diagnostic> {
+    numeric_builder(name, definition, None)
+}
+pub(super) fn numeric_builder(
+    name: &str,
+    definition: &Definition,
+    numeric: Option<&str>,
+) -> Result<Expr, Diagnostic> {
     if definition.kind != "language-model-judge" {
         return Err(Diagnostic::Services(format!(
             "{name}: expected a language-model-judge"
@@ -14,16 +21,7 @@ pub fn builder(name: &str, definition: &Definition) -> Result<Expr, Diagnostic> 
         .map_err(|e| Diagnostic::Services(e.to_string()))?;
     super::model::check_sampling(name, &config)?;
     let error = |key: &str| Diagnostic::Services(format!("services.{name}: unsupported {key}"));
-    let provider: syn::Ident = syn::parse_str(match config["provider"].as_str() {
-        None | Some("generic" | "openai-compatible") => "OpenAiCompatible",
-        Some("litellm") => "LiteLlm",
-        Some("openai") => "OpenAi",
-        Some("anthropic") => "Anthropic",
-        Some("mistral") => "Mistral",
-        Some("ollama") => "Ollama",
-        _ => return Err(error("judge provider")),
-    })
-    .expect("known provider identifier");
+    let provider = provider(&config).ok_or_else(|| error("judge provider"))?;
     let instruction: Expr = if let Some(stock) = config["system-prompt"]["stock"].as_str() {
         parse_quote!(Prompt::stock(#stock))
     } else {
@@ -43,10 +41,20 @@ pub fn builder(name: &str, definition: &Definition) -> Result<Expr, Diagnostic> 
         if t < 0.0 {
             return Err(error("negative temperature"));
         }
-        b = parse_quote!(#b.temperature(#t));
+        let arg = if numeric == Some("temperature") {
+            quote::quote!(value)
+        } else {
+            quote::quote!(#t)
+        };
+        b = parse_quote!(#b.temperature(#arg));
     }
     if let Some(p) = config["top-p"].as_f64() {
-        b = parse_quote!(#b.top_p(#p));
+        let arg = if numeric == Some("top-p") {
+            quote::quote!(value)
+        } else {
+            quote::quote!(#p)
+        };
+        b = parse_quote!(#b.top_p(#arg));
     }
     if let Some(n) = config["max-tokens"].as_u64() {
         let n = u32::try_from(n).map_err(|_| error("max-tokens range"))?;
@@ -96,4 +104,18 @@ pub fn builder(name: &str, definition: &Definition) -> Result<Expr, Diagnostic> 
         use ::feotest::judging::{LanguageModelJudge,Prompt,Provider};
         #b.build().expect(concat!("cannot configure judge ",#name))
     }))
+}
+
+fn provider(config: &serde_json::Value) -> Option<syn::Ident> {
+    let provider: syn::Ident = syn::parse_str(match config["provider"].as_str() {
+        None | Some("generic" | "openai-compatible") => "OpenAiCompatible",
+        Some("litellm") => "LiteLlm",
+        Some("openai") => "OpenAi",
+        Some("anthropic") => "Anthropic",
+        Some("mistral") => "Mistral",
+        Some("ollama") => "Ollama",
+        _ => return None,
+    })
+    .expect("known provider identifier");
+    Some(provider)
 }

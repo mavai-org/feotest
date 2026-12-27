@@ -45,6 +45,10 @@ pub fn corpus<C: ServiceContract>(contract: &C, inputs: &[C::Input]) -> Option<S
                 .or_else(|| contract.baseline_input_key(input).map(Value::String))
         })
         .collect::<Option<_>>()?;
+    Some(fingerprint(&keys))
+}
+
+fn fingerprint(keys: &[Value]) -> String {
     let document = if keys.iter().all(Value::is_string) {
         let mut strings = keys.iter().filter_map(Value::as_str).collect::<Vec<_>>();
         strings.sort_unstable();
@@ -54,12 +58,29 @@ pub fn corpus<C: ServiceContract>(contract: &C, inputs: &[C::Input]) -> Option<S
         entries.sort_unstable();
         encode(&serde_json::json!({"typed-inputs":entries}))
     };
-    Some(format!("{:x}", Sha256::digest(document.as_bytes())))
+    format!("{:x}", Sha256::digest(document.as_bytes()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn family_corpus_identities() {
+        let fixture: Value = serde_yaml::from_str(include_str!(
+            "../../tests/conformance/interchange/inputs-identity.yaml"
+        ))
+        .unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let inputs = case["inputs"].as_array().unwrap();
+            assert_eq!(
+                fingerprint(inputs),
+                case["inputsIdentity"].as_str().unwrap(),
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
     #[test]
     fn structured_keys_use_the_reference_spacing_and_preserve_string_contents() {
         assert_eq!(

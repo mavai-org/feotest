@@ -173,7 +173,8 @@ where
             require_judged_input(&service_contract, &criteria, self.inputs);
             let name = factor.to_string();
 
-            let exec_config = ExecutionConfig::new(self.samples_per_config);
+            let exec_config =
+                service_contract.configure_run(ExecutionConfig::new(self.samples_per_config));
             let recorder = TokenRecorder::new();
 
             let mut projections = Vec::new();
@@ -446,6 +447,7 @@ impl ExploreResult {
                 generated_at: timestamp.clone(),
                 experiment_id: self.experiment_id.clone(),
                 configuration: Some(config.name().to_owned()),
+                configuration_name: None,
                 factors: BTreeMap::new(),
                 execution: ExecutionBlock {
                     samples_planned: summary.samples_planned(),

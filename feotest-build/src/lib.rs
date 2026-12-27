@@ -74,6 +74,7 @@ pub fn compile_with_bindings(
     let services = serde_json::to_value(&authored_services).map_err(|e| e.to_string())?;
     let contract = read(contract_path, grammar::Document::Contract)?;
     let mut symbols = symbols::Symbols::default();
+    symbols.register("scorer", "pass-rate");
     for b in bindings {
         if b.name.is_empty() || !symbols.register(b.namespace, b.name) {
             return Err(format!(

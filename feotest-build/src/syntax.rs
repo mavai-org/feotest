@@ -46,7 +46,7 @@ pub struct Services {
     pub services: std::collections::BTreeMap<String, Definition>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     #[serde(rename = "type")]

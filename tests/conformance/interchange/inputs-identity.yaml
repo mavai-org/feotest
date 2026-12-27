@@ -1,0 +1,78 @@
+cases:
+- name: two-text
+  inputs:
+  - a
+  - b
+  canonical: '["a", "b"]'
+  inputsIdentity: 3554d2b8a1e34099053865de8576d1460b807430ec8c6b85315c9607ba93d308
+- name: reordered
+  inputs:
+  - b
+  - a
+  canonical: '["a", "b"]'
+  inputsIdentity: 3554d2b8a1e34099053865de8576d1460b807430ec8c6b85315c9607ba93d308
+- name: duplicate
+  inputs:
+  - a
+  - b
+  - b
+  canonical: '["a", "b", "b"]'
+  inputsIdentity: 435e26eb43d64c7891bcde953c5eeb7b763ea69ac5f5d031d803d4825d633878
+- name: comma-literal
+  inputs:
+  - a,b
+  canonical: '["a,b"]'
+  inputsIdentity: 55b5df8aaaa93a650824a2d585abef4f48377c19db9f9daddb960c6798a304c0
+- name: unicode
+  inputs:
+  - 🌿
+  - é
+  - é
+  - 'line
+
+    "quote"'
+  canonical: '["é", "line\n\"quote\"", "é", "🌿"]'
+  inputsIdentity: 5bb95c872079a881a58e09165284c2d64f7ba8372ca596819bdbb715a4cd7f33
+- name: tuple
+  inputs:
+  - - 1
+    - x
+  canonical: '{"typed-inputs": ["[1, \"x\"]"]}'
+  inputsIdentity: 536ce3fda9a97793ae5d63a9b1b1da4f895486d93b6ddafe25fe9d7460ffafd0
+- name: tuple-as-text
+  inputs:
+  - '[1, "x"]'
+  canonical: '["[1, \"x\"]"]'
+  inputsIdentity: e5ecc265e7b044ad614e4f356e71575f30c670bcb1ee332e7f42d24cecfe4fab
+- name: mixed
+  inputs:
+  - x
+  - - true
+    - 1
+    - 1.0
+    - 1.0e-05
+  canonical: '{"typed-inputs": ["\"x\"", "[true, 1, 1.0, 1e-05]"]}'
+  inputsIdentity: 01d78c2e95f3cd353dde48a990e92d235085e210a2deea5ccfa0b5109488b8bd
+- name: file
+  inputs:
+  - &id001
+    file:
+      kind: image
+      sha256: de7030234493a8bea844dbe1d8676e68a2c1a4b014c721f0425a22b6df66faec
+  canonical: '{"typed-inputs": ["{\"file\": {\"kind\": \"image\", \"sha256\": \"de7030234493a8bea844dbe1d8676e68a2c1a4b014c721f0425a22b6df66faec\"}}"]}'
+  inputsIdentity: 6d14e50a31390b81a1aad43d63fcc2c0ea9e769b35a7de95e0b0347b8b5f9336
+- name: multipart
+  inputs:
+  - parts:
+    - explain
+    - *id001
+  canonical: '{"typed-inputs": ["{\"parts\": [\"explain\", {\"file\": {\"kind\": \"image\", \"sha256\": \"de7030234493a8bea844dbe1d8676e68a2c1a4b014c721f0425a22b6df66faec\"}}]}"]}'
+  inputsIdentity: 20d8a8d320da1ce1bfe13a2a68b95c6f2e75f5855e653e7b62b1a594763031c9
+- name: multipart-reversed
+  inputs:
+  - parts:
+    - *id001
+    - explain
+  canonical: '{"typed-inputs": ["{\"parts\": [{\"file\": {\"kind\": \"image\", \"sha256\": \"de7030234493a8bea844dbe1d8676e68a2c1a4b014c721f0425a22b6df66faec\"}},
+    \"explain\"]}"]}'
+  inputsIdentity: 474e28d79084477f9e5d19d9e02e9627dca9b7a461b530bffffda101eebac8e0

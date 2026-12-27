@@ -53,7 +53,17 @@ impl VerdictXmlWriter {
 
         writeln!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>").unwrap();
         write!(xml, "<verdict-record xmlns=\"{NAMESPACE}\"").unwrap();
-        write!(xml, " version=\"{SCHEMA_VERSION}\"").unwrap();
+        let version = if record
+            .functional_assessment()
+            .criteria()
+            .iter()
+            .any(|r| r.origin().is_some() || r.contract_ref().is_some())
+        {
+            "1.14"
+        } else {
+            SCHEMA_VERSION
+        };
+        write!(xml, " version=\"{version}\"").unwrap();
         write!(
             xml,
             " methodology-version=\"{}\"",
@@ -622,6 +632,12 @@ fn write_per_criterion(w: &mut String, record: &VerdictRecord) {
         write!(w, "    <criterion").unwrap();
         write!(w, " id=\"{}\"", escape_attr(row.name())).unwrap();
         write!(w, " verdict=\"{}\"", verdict_str(row.verdict())).unwrap();
+        if let Some(origin) = row.origin() {
+            write!(w, " origin=\"{origin}\"").unwrap();
+        }
+        if let Some(reference) = row.contract_ref() {
+            write!(w, " contract-ref=\"{}\"", escape_attr(reference)).unwrap();
+        }
         // The mode is stated only when observational; absent, the row is
         // inferential.
         if row.mode().is_observational() {

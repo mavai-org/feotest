@@ -119,6 +119,7 @@ impl<'a, O> Sample<'a, O> {
 // mavai-ref: JVI-JGG2K8= — do not remove (resolves in mavai-orchestrator)
 // mavai-ref: JVI-K90P6S1 — do not remove (resolves in mavai-orchestrator)
 pub struct Criterion<O> {
+    pub(super) contract_ref: Option<String>,
     pub(super) origin: Option<crate::model::ThresholdOrigin>,
     pub(super) judge_policies: Vec<CheckPolicy>,
     pub(super) deterministic: Vec<(Identity, CheckPolicy)>,
@@ -148,6 +149,7 @@ pub struct Parts<O> {
 impl<O> Criterion<O> {
     pub(crate) fn new(target: CriterionTarget, parts: Parts<O>) -> Self {
         Self {
+            contract_ref: None,
             origin: None,
             name: parts.name,
             deterministic: parts.deterministic,
@@ -160,6 +162,13 @@ impl<O> Criterion<O> {
             reads_input: parts.reads_input,
             evaluate: parts.evaluate,
         }
+    }
+
+    /// Identify the source document for this criterion.
+    #[must_use]
+    pub fn with_contract_ref(mut self, reference: impl Into<String>) -> Self {
+        self.contract_ref = Some(reference.into());
+        self
     }
 
     /// State the provenance of the rate this criterion declares.

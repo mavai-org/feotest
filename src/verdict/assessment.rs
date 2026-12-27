@@ -67,6 +67,10 @@ impl CriterionMode {
 #[serde(rename_all = "camelCase")]
 pub struct CriterionRow {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) origin: Option<crate::model::ThresholdOrigin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) contract_ref: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) standings: Option<crate::criteria::evidence::Standings>,
     name: String,
     #[serde(skip_serializing_if = "CriterionMode::is_inferential")]
@@ -115,6 +119,18 @@ fn serialize_failure_distribution<S: serde::Serializer>(
 }
 
 impl CriterionRow {
+    /// Source category explicitly declared for this criterion.
+    #[must_use]
+    pub const fn origin(&self) -> Option<crate::model::ThresholdOrigin> {
+        self.origin
+    }
+
+    /// Reference document explicitly declared for this criterion.
+    #[must_use]
+    pub fn contract_ref(&self) -> Option<&str> {
+        self.contract_ref.as_deref()
+    }
+
     /// Builds a criterion row. The pass rate is derived from the tally
     /// (`pass / (pass + fail)`, or `0.0` when no trials were counted;
     /// [`with_undecided`](Self::with_undecided) adds undecided trials to the
@@ -136,6 +152,8 @@ impl CriterionRow {
         };
         Self {
             name: name.into(),
+            origin: None,
+            contract_ref: None,
             mode: CriterionMode::Inferential,
             pass,
             fail,

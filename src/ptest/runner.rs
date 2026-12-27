@@ -234,12 +234,12 @@ where
 
     let mut warnings: Vec<Warning> = Vec::new();
     let service_contract_id = contract.id().to_owned();
-    let contract_criteria = contract.criteria();
+    let mut contract_criteria = contract.criteria();
     let judges = JudgeIdentity::of(&contract_criteria);
     let baseline = bind_baseline(contract, inputs, baseline, &judges);
     let prepared = prepare(
         contract,
-        &contract_criteria,
+        &mut contract_criteria,
         criteria,
         baseline,
         &service_contract_id,
@@ -352,7 +352,7 @@ fn bind_baseline<C: ServiceContract>(
 /// Resolves the baseline, the sampling plan and the latency constraints.
 fn prepare<C: ServiceContract>(
     contract: &C,
-    contract_criteria: &Criteria<C::Output>,
+    contract_criteria: &mut Criteria<C::Output>,
     criteria: &AssessmentCriteria,
     baseline: BaselineContext,
     service_contract_id: &str,
@@ -363,6 +363,15 @@ where
 {
     let resolution = resolve_baseline(baseline, service_contract_id, warnings);
     let baseline_spec = resolution.spec;
+    contract_criteria.admit_empirical(
+        |name| {
+            baseline_spec
+                .as_ref()
+                .and_then(|s| s.statistics.per_criterion.as_ref())
+                .is_some_and(|rows| rows.contains_key(name))
+        },
+        warnings,
+    );
     let functional = baseline_mode(
         &criteria.approach,
         &resolution.changed_judges,
@@ -722,10 +731,18 @@ fn build_record_provenance(
 ) {
     let baseline_spec = prepared.baseline_spec.as_ref();
     let observational = !rows.is_empty() && rows.iter().all(|row| row.mode().is_observational());
+    let cited = rows.iter().find(|row| row.contract_ref.is_some());
     let provenance = build_provenance(
-        record_origin(criteria.threshold_origin, observational),
+        record_origin(
+            cited
+                .and_then(|row| row.origin)
+                .unwrap_or(criteria.threshold_origin),
+            observational,
+        ),
         baseline_spec,
-        criteria.contract_ref.as_deref(),
+        cited
+            .and_then(|row| row.contract_ref.as_deref())
+            .or(criteria.contract_ref.as_deref()),
         expiration_info,
     );
     let baseline_prov = baseline_spec.map(|spec| build_baseline_provenance(spec, rows));
@@ -913,6 +930,8 @@ fn build_criterion_rows<O: 'static>(
             } else {
                 judge::criterion_row(&context, counts)
             };
+            row.origin = contract_criteria.origin_of(name);
+            row.contract_ref = contract_criteria.contract_ref_of(name).map(str::to_owned);
             row.standings = counts
                 .get(name)
                 .and_then(|count| count.evidence.check_standings());
