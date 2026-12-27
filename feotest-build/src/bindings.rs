@@ -262,6 +262,14 @@ impl<'a> Registry<'a> {
         Ok(Self(entries))
     }
 
+    pub fn numeric_argument(&self, kind: &str, key: &str) -> Option<usize> {
+        self.0
+            .get(kind)?
+            .parameters?
+            .iter()
+            .position(|(name, scalar)| *name == key && matches!(scalar, Scalar::Number))
+    }
+
     pub fn bare(&self, name: &str) -> bool {
         self.0
             .get(name)

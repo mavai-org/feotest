@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "declared-run-modes"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde_yaml = "0.9"
+feotest = { path = "../../.." }
+
+[build-dependencies]
+feotest-build = { path = "../.." }

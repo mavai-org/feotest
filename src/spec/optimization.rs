@@ -84,6 +84,31 @@ impl IterationBlock {
     }
 }
 
+/// Pooled evidence for one numeric factor.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Standing {
+    pub factors: std::collections::BTreeMap<String, f64>,
+    pub successes: u32,
+    pub trials: u32,
+    pub rate: f64,
+    pub interval_low: f64,
+    pub interval_high: f64,
+}
+
+/// Final stepper decision, independently of the best single iteration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Selection {
+    pub stepper: String,
+    #[serde(flatten)]
+    pub winner: Standing,
+    pub confidence: f64,
+    pub stopping_reason: String,
+    pub confirmed: bool,
+    pub finalists: Vec<Standing>,
+}
+
 /// The convergence summary naming the selected optimum.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +122,9 @@ pub struct ConvergenceBlock {
     /// The selected optimum's factor values — equal to the named
     /// iteration's `factors`.
     pub best_factors: serde_yaml::Value,
+    /// Optional stepper selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Selection>,
     /// Why the run stopped iterating.
     pub termination_reason: String,
 }
@@ -172,6 +200,7 @@ impl OptimizationSpec {
             scorer: result.scorer_name().map(str::to_owned),
             generated_at: now_iso8601(),
             convergence: ConvergenceBlock {
+                selection: result.selection.clone(),
                 total_iterations,
                 best_iteration,
                 best_score: best.score,
@@ -352,6 +381,7 @@ mod tests {
             generated_at: "2026-07-17T10:00:00Z".to_owned(),
             iterations,
             convergence: ConvergenceBlock {
+                selection: None,
                 total_iterations: 2,
                 best_iteration: 1,
                 best_score: 0.8,

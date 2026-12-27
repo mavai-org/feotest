@@ -13,6 +13,7 @@ mod engine;
 mod explore;
 mod judgement;
 mod measure;
+pub mod numeric;
 mod optimize;
 
 pub use engine::{
@@ -25,5 +26,5 @@ pub use judgement::{JudgementState, NormativeJudgement};
 pub use measure::MeasureExperiment;
 pub use optimize::{
     FactorMutator, IterationObservation, IterationRecord, Objective, ObservedPassRate,
-    OptimizeExperiment, OptimizeResult, Scorer, TerminationReason,
+    OptimizeExperiment, OptimizeResult, Proposal, Scorer, TerminationReason,
 };

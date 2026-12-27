@@ -2,6 +2,7 @@
 mod comparison;
 pub mod controls;
 mod criteria;
+mod experiments;
 pub mod inputs;
 mod judge;
 mod model;
@@ -16,6 +17,7 @@ pub struct CheckedContract {
     id: String,
     inputs: inputs::Corpus,
     smoke: bool,
+    experiments: experiments::Plan,
     service: Resolved,
     criteria: criteria::Criteria,
 }
@@ -68,6 +70,7 @@ pub fn check(
         .inputs
         .iter()
         .any(|i| matches!(i, Input::Expected { .. }));
+    let experiments = experiments::Plan::bind(&definitions, &declaration.service, bindings)?;
     let service = resolve_service(definitions, &declaration.service, bindings)?;
     let inputs = inputs::Corpus::bind(
         declaration.inputs,
@@ -79,6 +82,7 @@ pub fn check(
     Ok(CheckedContract {
         id: declaration.id,
         inputs,
+        experiments,
         smoke: declaration.intent.as_deref() == Some("smoke"),
         service,
         criteria,
@@ -105,33 +109,7 @@ fn resolve_service(
         if builtin && service_name != name {
             continue;
         }
-        let mut resolved = match definition.kind.as_str() {
-            "language-model" => model::resolve(&service_name, &definition.configuration, bindings)?,
-            "language-model-judge" => {
-                let builder = judge::builder(&service_name, &definition)?;
-                Resolved {
-                    name: service_name.clone(),
-                    kind: definition.kind.clone(),
-                    path: syn::parse_quote!(::feotest::judging::LanguageModelJudge::calibration),
-                    arguments: Some(vec![builder]),
-                    signature: inputs::Signature::Exchange,
-                    factors: Vec::new(),
-                    controls: None,
-                    covariates: Vec::new(),
-                }
-            }
-            _ => registry
-                .resolve(&service_name, &definition.kind, &definition.configuration)
-                .map_err(Diagnostic::Services)?,
-        };
-        let pacing = definition
-            .configuration
-            .get("pacing")
-            .cloned()
-            .map(serde_yaml::from_value)
-            .transpose()
-            .map_err(|e| Diagnostic::Services(e.to_string()))?;
-        resolved.controls = controls::emit(definition.budget.as_ref(), pacing.as_ref());
+        let resolved = experiments::resolve(&service_name, &definition, &registry, bindings, None)?;
         if builtin {
             selected = Some(resolved);
             continue;

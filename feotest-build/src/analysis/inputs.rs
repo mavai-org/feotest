@@ -239,7 +239,14 @@ impl Corpus {
         for (ordinal, v) in values.iter().enumerate() {
             let (expr, key) = match signature {
                 Signature::Text => unreachable!("text handled separately"),
-                Signature::Exchange => (exchange(v)?, v.clone()),
+                Signature::Exchange => {
+                    let request = exchange(v)?;
+                    let parts = ["input", "response", "rubric"]
+                        .iter()
+                        .filter_map(|key| v.get(*key).cloned())
+                        .collect();
+                    (request, Value::Array(parts))
+                }
                 Signature::Structured => structured(v)?,
                 Signature::Positional(params) => {
                     let args = v

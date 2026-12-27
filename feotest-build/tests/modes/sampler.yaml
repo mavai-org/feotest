@@ -1,0 +1,9 @@
+format: mavai-contract/1
+contract: shopping-basket
+service: sampler
+criteria:
+  - name: delivered
+    threshold: 0.8
+    threshold-origin: sla
+    contains: pass
+inputs: ["0", "1", "2", "3", "4"]

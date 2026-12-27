@@ -1,0 +1,5 @@
+format: mavai-services/1
+services:
+  greeter:
+    type: local-echo
+    configuration: {}

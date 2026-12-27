@@ -70,6 +70,10 @@ pub struct ExplorationSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<String>,
 
+    /// Optional author-supplied label, independent of the filename.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configuration_name: Option<String>,
+
     /// Factor values that define this configuration.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub factors: BTreeMap<String, FactorYamlValue>,
@@ -210,6 +214,7 @@ pub struct ExplorationLatencyBlock {
 /// Writes per-configuration exploration specs to disk.
 // mavai-ref: JVI-8CHB31R — do not remove (resolves in mavai-orchestrator)
 pub struct ExploreSpecWriter {
+    labels: BTreeMap<String, String>,
     output_dir: PathBuf,
 }
 
@@ -219,7 +224,15 @@ impl ExploreSpecWriter {
     pub fn new(output_dir: impl Into<PathBuf>) -> Self {
         Self {
             output_dir: output_dir.into(),
+            labels: BTreeMap::new(),
         }
+    }
+
+    /// Associate a display label with a stable configuration stem.
+    #[must_use]
+    pub fn with_label(mut self, stem: &str, label: &str) -> Self {
+        self.labels.insert(stem.to_owned(), label.to_owned());
+        self
     }
 
     /// Writes per-configuration specs for all configs in the explore result.
@@ -241,7 +254,7 @@ impl ExploreSpecWriter {
 
         let mut paths = Vec::new();
         for config in result.configs() {
-            let spec = Self::build_spec(
+            let spec = self.build_spec(
                 result.service_contract_id(),
                 result.experiment_id(),
                 config.name(),
@@ -281,7 +294,7 @@ impl ExploreSpecWriter {
         let dir = self.output_dir.join(service_contract_id);
         std::fs::create_dir_all(&dir)?;
 
-        let spec = Self::build_spec(
+        let spec = self.build_spec(
             service_contract_id,
             experiment_id,
             config_name,
@@ -296,6 +309,7 @@ impl ExploreSpecWriter {
     }
 
     fn build_spec(
+        &self,
         service_contract_id: &str,
         experiment_id: Option<&str>,
         config_name: &str,
@@ -312,6 +326,7 @@ impl ExploreSpecWriter {
             generated_at: now_iso8601(),
             experiment_id: experiment_id.map(str::to_owned),
             configuration: Some(config_name.to_owned()),
+            configuration_name: self.labels.get(config_name).cloned(),
             factors: factors.cloned().unwrap_or_default(),
             execution: build_execution_block(summary, summary.samples_planned()),
             statistics: ExplorationStatisticsBlock {
@@ -479,6 +494,7 @@ mod tests {
                 criteria: None,
             },
             configuration: None,
+            configuration_name: None,
             latency: None,
             cost: None,
         };
@@ -514,6 +530,7 @@ mod tests {
                 criteria: None,
             },
             configuration: None,
+            configuration_name: None,
             latency: None,
             cost: None,
         };
@@ -546,6 +563,7 @@ mod tests {
                 criteria: None,
             },
             configuration: None,
+            configuration_name: None,
             latency: None,
             cost: None,
         };
@@ -584,6 +602,7 @@ mod tests {
                 criteria: None,
             },
             configuration: None,
+            configuration_name: None,
             latency: None,
             cost: None,
         };
@@ -618,6 +637,7 @@ mod tests {
                 criteria: None,
             },
             configuration: None,
+            configuration_name: None,
             latency: None,
             cost: None,
         };

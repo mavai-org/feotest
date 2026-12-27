@@ -1,0 +1,26 @@
+cases:
+  - name: non-divisor
+    lo: 0
+    hi: 1
+    step: 0.6
+    points: [0, 0.6, 1]
+  - name: exact-divisor
+    lo: 0
+    hi: 1
+    step: 0.25
+    points: [0, 0.25, 0.5, 0.75, 1]
+  - name: wider-than-interval
+    lo: -0.2
+    hi: 0.1
+    step: 0.6
+    points: [-0.2, 0.1]
+  - name: floating-point-endpoint
+    lo: 0
+    hi: 0.3
+    step: 0.1
+    points: [0, 0.1, 0.2, 0.3]
+  - name: endpoint-within-tolerance
+    lo: 0
+    hi: 1
+    step: 0.4999999999
+    points: [0, 0.4999999999, 1]

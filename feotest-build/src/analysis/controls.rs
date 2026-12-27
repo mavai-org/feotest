@@ -2,7 +2,7 @@
 use serde::Deserialize;
 use syn::{Expr, parse_quote};
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Budget {
     pub(super) time_ms: Option<u64>,
@@ -10,7 +10,7 @@ pub struct Budget {
     pub(super) token_charge: Option<u64>,
     pub(super) on_exhausted: Option<String>,
 }
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Pacing {
     min_ms_per_sample: Option<u64>,

@@ -1,0 +1,17 @@
+format: mavai-contract/1
+contract: measured-echo
+service: greeter
+criteria:
+  - name: normative
+    threshold: 0.8
+    threshold-origin: sla
+    contract-ref: "Agreement & annex"
+    contains: a
+  - name: policy
+    threshold: 0.8
+    threshold-origin: policy
+    contract-ref: "Policy B"
+    contains: a
+  - name: empirical
+    contains: b
+inputs: [a, b]

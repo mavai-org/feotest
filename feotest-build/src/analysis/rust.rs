@@ -3,10 +3,19 @@ use super::CheckedContract;
 
 impl CheckedContract {
     pub(crate) fn rust(&self) -> syn::File {
+        let mut source = self.contract_rust(&self.service, None);
+        source.items.extend(self.experiments.items(self));
+        source
+    }
+
+    pub(super) fn contract_rust(
+        &self,
+        service: &crate::bindings::Resolved,
+        numeric: Option<&str>,
+    ) -> syn::File {
         let Self {
             id,
             inputs,
-            service,
             criteria,
             smoke,
             ..
@@ -37,8 +46,18 @@ impl CheckedContract {
             )
         });
         let factor_names = service.factors.iter().map(|(k, _)| k).collect::<Vec<_>>();
-        let factor_values = service.factors.iter().map(|(_, v)| v).collect::<Vec<_>>();
-        let binding = ServiceBinding::emit(service, parameters, call_args);
+        let factor_values = service
+            .factors
+            .iter()
+            .map(|(k, v)| {
+                if numeric == Some(k.as_str()) {
+                    quote::quote!(self.value.to_string())
+                } else {
+                    quote::quote!(#v)
+                }
+            })
+            .collect::<Vec<_>>();
+        let binding = ServiceBinding::emit(service, parameters, call_args, numeric.is_some());
         let ServiceBinding {
             structure,
             invoke,
@@ -108,7 +127,10 @@ impl ServiceBinding {
         service: &crate::bindings::Resolved,
         parameters: &[syn::Type],
         call_args: &[syn::Expr],
+        numeric: bool,
     ) -> Self {
+        let value_field = numeric.then(|| quote::quote!(value:f64,));
+        let value_init = numeric.then(|| quote::quote!(value,));
         let invoker = &service.path;
         let (structure, invoke): (syn::ItemStruct, syn::Expr) = if matches!(
             service.signature,
@@ -117,7 +139,7 @@ impl ServiceBinding {
             (
                 syn::parse_quote!(
                     pub struct Contract {
-                        judge: ::std::sync::Arc<::feotest::judging::LanguageModelJudge>,
+                        #value_field judge: ::std::sync::Arc<::feotest::judging::LanguageModelJudge>,
                     }
                 ),
                 syn::parse_quote!(#invoker(&self.judge,#(#call_args,)*cost)),
@@ -125,7 +147,7 @@ impl ServiceBinding {
         } else if service.arguments.is_some() {
             (
                 syn::parse_quote! {
-                    pub struct Contract { invoke: ::std::boxed::Box<dyn Fn(#(#parameters,)* &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> + Send + Sync> }
+                    pub struct Contract { #value_field invoke: ::std::boxed::Box<dyn Fn(#(#parameters,)* &mut ::feotest::controls::Cost) -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> + Send + Sync> }
                 },
                 syn::parse_quote!((self.invoke)(#(#call_args,)*cost)),
             )
@@ -146,11 +168,11 @@ impl ServiceBinding {
                 let [judge] = args.as_slice() else {
                     unreachable!("calibration binds one judge")
                 };
-                syn::parse_quote!(Self{judge:#judge})
+                syn::parse_quote!(Self{#value_init judge:#judge})
             } else {
-                syn::parse_quote!(Self {invoke: ::std::boxed::Box::new(#invoker(#(#args),*))})
+                syn::parse_quote!(Self {#value_init invoke: ::std::boxed::Box::new(#invoker(#(#args),*))})
             };
-            syn::parse_quote!(impl Contract {pub fn new()->Self{#init}})
+            syn::parse_quote!(impl Contract {pub fn new(#value_field)->Self{#init}})
         });
         Self {
             structure,
