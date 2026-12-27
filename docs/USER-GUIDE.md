@@ -492,6 +492,8 @@ does not choose it for you.
 
 ## Part 5: Service contracts in depth
 
+You can also declare a contract and its services in YAML. A Cargo build script uses `feotest-build` to bind local Rust functions and generate a typed contract in `OUT_DIR`. For the build script, supported declarations and examples, see the [compiler guide](../feotest-build/README.md).
+
 ### How a contract is evaluated
 
 You never invoke a contract yourself — the execution engine does. For each sample it cycles to the next input, times a call to `invoke`, and judges the raw response against every criterion. The per-criterion results are tallied separately, and the sample counts as a **composite success** only when every criterion passed. Warm-up, input cycling, budget enforcement, pacing, and early termination are all applied around this loop.
@@ -629,7 +631,7 @@ A criterion with undecided trials is decided both ways, once with them counted a
 A judge backed by a language model is `LanguageModelJudge`, behind the `language-model-judge` feature:
 
 ```toml
-feotest = { version = "0.6", features = ["language-model-judge"] }
+feotest = { version = "0.8", features = ["language-model-judge"] }
 ```
 
 ```rust
