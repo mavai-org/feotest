@@ -1,0 +1,11 @@
+format: mavai-services/1
+services:
+  visitor-desk:
+    type: language-model
+    configuration: {model: mock/desk, system-prompt: "Help museum visitors."}
+  refusal:
+    type: language-model-judge
+    configuration: {model: mock/refusal, system-prompt: {stock: judge/refused@1}}
+  relevance:
+    type: language-model-judge
+    configuration: {model: mock/relevance, system-prompt: {stock: judge/answers-the-question@1}}

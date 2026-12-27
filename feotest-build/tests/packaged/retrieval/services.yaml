@@ -1,0 +1,9 @@
+format: mavai-services/1
+services:
+  catalogue: {type: museum-catalogue, configuration: {}}
+  grounded:
+    type: language-model-judge
+    configuration: {model: mock/grounding, system-prompt: {file: ./grounding.md}}
+  equivalent:
+    type: language-model-judge
+    configuration: {model: mock/equivalence, system-prompt: {stock: judge/equivalent@1}}
