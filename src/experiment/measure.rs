@@ -224,6 +224,7 @@ where
         // baseline, with its full configuration recorded as provenance.
         let judges = JudgeIdentity::of(&criteria);
         let mut spec = spec;
+        spec.inputs = crate::spec::common::inputs(&service_contract, self.inputs);
         spec.inputs_identity = inputs_identity.unwrap_or_default();
         service_contract
             .service_name()
@@ -240,20 +241,13 @@ where
             .filter(|(_, target)| matches!(target, CriterionTarget::ZeroFailures))
             .map(|(name, _)| name.to_owned())
             .collect();
+        spec.provenance.extend(service_contract.baseline_factors());
         spec.provenance.extend(judges.provenance().iter().cloned());
-        let (keys, profile) = if self.covariate_keys.is_empty() && self.covariate_profile.is_empty()
-        {
-            (
-                service_contract
-                    .covariates()
-                    .iter()
-                    .map(|d| d.key().to_owned())
-                    .collect(),
-                service_contract.resolve_covariates(),
-            )
-        } else {
-            (self.covariate_keys, self.covariate_profile)
-        };
+        let (keys, profile) = measurement_profile(
+            &service_contract,
+            self.covariate_keys,
+            self.covariate_profile,
+        );
         let cov_keys: Vec<_> = keys
             .iter()
             .map(String::as_str)
@@ -294,6 +288,42 @@ fn require_normative_criterion<O: 'static>(criteria: &crate::criteria::Criteria<
                  (Criterion::meeting().pass_rate(..)) — a contract with no stipulated \
                  thresholds has nothing to assert; use run()"
     );
+}
+
+fn measurement_profile<C: ServiceContract>(
+    service_contract: &C,
+    mut keys: Vec<String>,
+    mut profile: CovariateProfile,
+) -> (Vec<String>, CovariateProfile) {
+    if keys.is_empty() && profile.is_empty() {
+        (
+            service_contract
+                .covariates()
+                .iter()
+                .map(|d| d.key().to_owned())
+                .collect(),
+            service_contract.resolve_covariates(),
+        )
+    } else {
+        if let Some(assessment) = service_contract
+            .resolve_covariates()
+            .get(crate::spec::ASSESSMENT_KEY)
+        {
+            if let Some(explicit) = profile.get(crate::spec::ASSESSMENT_KEY) {
+                assert_eq!(
+                    explicit, assessment,
+                    "cannot override the assessment fingerprint"
+                );
+            } else {
+                profile =
+                    profile.extended(&[(crate::spec::ASSESSMENT_KEY.into(), assessment.into())]);
+            }
+            if !keys.iter().any(|key| key == crate::spec::ASSESSMENT_KEY) {
+                keys.push(crate::spec::ASSESSMENT_KEY.into());
+            }
+        }
+        (keys, profile)
+    }
 }
 
 /// Renders the experiment's normative judgements to standard output, each

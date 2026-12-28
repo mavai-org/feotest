@@ -206,7 +206,11 @@ impl<'a> Registry<'a> {
                 if name.is_empty()
                     || matches!(
                         *name,
-                        "serviceType" | "configurationName" | "pacing" | "retry"
+                        "mavai:assessment/1"
+                            | "serviceType"
+                            | "configurationName"
+                            | "pacing"
+                            | "retry"
                     )
                     || !names.insert(name)
                 {

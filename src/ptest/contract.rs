@@ -308,6 +308,7 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
         // explicitly.
         let covariate_context = self
             .covariate_context
+            .map(|context| context.with_contract_assessment(&self.contract))
             .or_else(|| CovariateContext::from_contract(&self.contract));
         let baseline = BaselineContext {
             spec_resolver,

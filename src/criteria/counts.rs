@@ -95,7 +95,7 @@ impl JudgeCounts {
                     self.failed_trials.push(JudgeFailedTrial {
                         trial: position.trial,
                         input_index: position.input_index,
-                        reasoning: explanation.clone(),
+                        reasoning: super::evidence::excerpt(explanation),
                     });
                 }
             }
@@ -109,7 +109,7 @@ impl JudgeCounts {
                     self.errors.push(JudgeError {
                         trial: position.trial,
                         status: undelivered.status(),
-                        message: undelivered.message().to_owned(),
+                        message: super::evidence::excerpt(undelivered.message()),
                     });
                 }
             }

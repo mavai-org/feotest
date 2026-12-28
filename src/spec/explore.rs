@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use crate::experiment::{ContractExecutionResult, ExploreResult};
 use crate::spec::baseline::{CostBlock, ExecutionBlock, is_zero};
 use crate::spec::common::{
-    FailureDistributionEntry, build_cost_block, build_execution_block, build_failure_distribution,
-    build_failure_entries, now_iso8601, round4,
+    FailureDistributionEntry, build_cost_block, build_execution_block, build_failure_entries,
+    now_iso8601, round4,
 };
 use crate::spec::keys;
 use crate::spec::projection::{SampleProjection, format_projections};
@@ -51,6 +51,8 @@ pub enum FactorYamlValue {
 #[serde(rename_all = "camelCase")]
 // mavai-ref: JVI-8CHB31R — do not remove (resolves in mavai-orchestrator)
 pub struct ExplorationSpec {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<super::common::InputExcerpt>,
     /// Schema version identifier: `mavai-explore-1`.
     pub schema_version: String,
 
@@ -101,7 +103,7 @@ impl ExplorationSpec {
     ///
     /// Returns an error if serialization fails.
     pub fn to_yaml(&self) -> Result<String, serde_yaml::Error> {
-        serde_yaml::to_string(self)
+        super::common::timestamped_yaml(self, &self.generated_at)
     }
 
     /// Deserializes a spec from YAML.
@@ -318,9 +320,9 @@ impl ExploreSpecWriter {
         factors: Option<&BTreeMap<String, FactorYamlValue>>,
     ) -> ExplorationSpec {
         let summary = execution.summary();
-        let agg = execution.aggregate();
 
         ExplorationSpec {
+            inputs: execution.inputs.clone(),
             schema_version: "mavai-explore-1".to_owned(),
             service_contract_id: service_contract_id.to_owned(),
             generated_at: now_iso8601(),
@@ -333,7 +335,7 @@ impl ExploreSpecWriter {
                 observed: round4(summary.observed_pass_rate()),
                 successes: summary.successes(),
                 failures: summary.failures(),
-                failure_distribution: build_failure_distribution(agg),
+                failure_distribution: super::common::indexed_distribution(execution),
                 criteria: build_criteria_blocks(execution),
             },
             latency: build_latency_block(projections, summary.samples_executed()),
@@ -368,7 +370,11 @@ pub(crate) fn build_criteria_blocks(
                         pass: counts.pass(),
                         fail: counts.fail(),
                         undecided: counts.undecided(),
-                        failure_distribution: criterion_failure_entries(counts),
+                        failure_distribution: if execution.inputs.is_empty() {
+                            criterion_failure_entries(counts)
+                        } else {
+                            counts.evidence.indexed_failures()
+                        },
                         standings: counts.evidence.standings(),
                     },
                 )
@@ -464,6 +470,7 @@ mod tests {
     #[test]
     fn exploration_spec_round_trips_yaml() {
         let spec = ExplorationSpec {
+            inputs: vec![],
             schema_version: "mavai-explore-1".to_owned(),
             service_contract_id: "shopping-basket".to_owned(),
             generated_at: "2026-04-04T10:00:00Z".to_owned(),
@@ -511,6 +518,7 @@ mod tests {
     #[test]
     fn yaml_uses_camel_case() {
         let spec = ExplorationSpec {
+            inputs: vec![],
             schema_version: "mavai-explore-1".to_owned(),
             service_contract_id: "test".to_owned(),
             generated_at: "2026-04-04T10:00:00Z".to_owned(),
@@ -544,6 +552,7 @@ mod tests {
     #[test]
     fn empty_factors_omitted() {
         let spec = ExplorationSpec {
+            inputs: vec![],
             schema_version: "mavai-explore-1".to_owned(),
             service_contract_id: "test".to_owned(),
             generated_at: "2026-04-04T10:00:00Z".to_owned(),
@@ -575,6 +584,7 @@ mod tests {
     #[test]
     fn factor_values_serialize_as_natural_types() {
         let spec = ExplorationSpec {
+            inputs: vec![],
             schema_version: "mavai-explore-1".to_owned(),
             service_contract_id: "test".to_owned(),
             generated_at: "2026-04-04T10:00:00Z".to_owned(),
@@ -618,6 +628,7 @@ mod tests {
     #[test]
     fn descriptive_statistics_has_no_confidence_interval() {
         let spec = ExplorationSpec {
+            inputs: vec![],
             schema_version: "mavai-explore-1".to_owned(),
             service_contract_id: "test".to_owned(),
             generated_at: "2026-04-04T10:00:00Z".to_owned(),

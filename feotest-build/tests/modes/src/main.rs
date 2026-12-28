@@ -26,6 +26,7 @@ fn sample_at(temperature: f64) -> impl Fn(&str, &mut Cost) -> Result<String, Inv
     }
 }
 mod native;
+mod retrieval;
 mod risk;
 mod compiled {
     include!(concat!(env!("OUT_DIR"), "/feotest_contract.rs"));
@@ -37,6 +38,13 @@ fn echo(text: &str, _: &mut Cost) -> Result<String, InvokeError> {
 
 fn main() {
     let directory = std::env::args_os().nth(1).expect("baseline directory");
+    if directory == "exchange" {
+        let args: Vec<_> = std::env::args_os().skip(2).collect();
+        retrieval::exchange(&args);
+        return;
+    }
+    retrieval::verify(&std::path::Path::new(&directory).join("retrieval"));
+    retrieval::verify_sizing(std::path::Path::new(&directory));
     risk::verify(std::path::Path::new(&directory));
     let root = std::path::Path::new(&directory).join("experiments");
     assert_eq!(experiments::Contract::new().id(), "shopping-basket");

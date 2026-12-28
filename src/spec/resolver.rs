@@ -19,6 +19,7 @@ use crate::spec::selector::{BaselineCandidate, SelectionError, SelectionResult};
 pub struct SpecResolver {
     spec_dir: PathBuf,
     binding: Option<(String, String)>,
+    profile: Option<CovariateProfile>,
 }
 
 impl SpecResolver {
@@ -33,6 +34,7 @@ impl SpecResolver {
         Self {
             spec_dir,
             binding: None,
+            profile: None,
         }
     }
 
@@ -42,6 +44,7 @@ impl SpecResolver {
         Self {
             spec_dir: spec_dir.into(),
             binding: None,
+            profile: None,
         }
     }
 
@@ -49,6 +52,13 @@ impl SpecResolver {
     #[must_use]
     pub fn for_binding(mut self, service: &str, inputs_identity: String) -> Self {
         self.binding = Some((service.to_owned(), inputs_identity));
+        self
+    }
+
+    /// Restrict candidates to the complete current assessment, including absence for legacy contracts.
+    #[must_use]
+    pub fn for_profile(mut self, profile: &CovariateProfile) -> Self {
+        self.profile = Some(profile.clone());
         self
     }
 
@@ -99,7 +109,8 @@ impl SpecResolver {
         profile: &CovariateProfile,
         declarations: &[CovariateDeclaration],
     ) -> Result<SelectionResult, SpecResolveError> {
-        let candidates = self.find_candidates(service_contract_id)?;
+        let mut candidates = self.find_candidates(service_contract_id)?;
+        candidates.retain(|candidate| profile.matches_assessment(&candidate.spec.covariates));
         if candidates.is_empty() {
             return Err(SpecResolveError::NotFound {
                 service_contract_id: service_contract_id.to_string(),
@@ -175,6 +186,13 @@ impl SpecResolver {
                 if self.binding.as_ref().is_some_and(|(service, inputs)| {
                     service != &spec.service_name || inputs != &spec.inputs_identity
                 }) {
+                    continue;
+                }
+                if self
+                    .profile
+                    .as_ref()
+                    .is_some_and(|profile| !profile.matches_assessment(&spec.covariates))
+                {
                     continue;
                 }
                 candidates.push(BaselineCandidate {

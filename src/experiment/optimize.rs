@@ -331,7 +331,7 @@ where
             let mut projections = Vec::new();
             let mut sample_idx: u32 = 0;
 
-            let result = ExecutionEngine::run_with_limits(
+            let mut result = ExecutionEngine::run_with_limits(
                 &config,
                 self.inputs,
                 &recorder,
@@ -352,6 +352,7 @@ where
             .unwrap_or_else(|abort| {
                 panic!("\n\n{}\n", abort.describe("optimize experiment"));
             });
+            result.inputs = crate::spec::common::inputs(&service_contract, self.inputs);
 
             let score = self.scorer.score(&result);
 

@@ -26,6 +26,9 @@ pub use namer::{CovariateProfile, baseline_filename, compute_footprint};
 pub use resolver::{SpecResolveError, SpecResolver};
 pub use selector::SelectionResult;
 
+/// Reserved identity of the complete assessment performed by a bound contract.
+pub const ASSESSMENT_KEY: &str = "mavai:assessment/1";
+
 pub(crate) mod identity;
 
 mod interchange;

@@ -227,9 +227,10 @@ impl<O: 'static> Criteria<O> {
                 result.slack.clone_from(&criterion.slack);
                 for (identity, policy) in &criterion.deterministic {
                     if policy.applies(Some(input)) {
-                        result
-                            .check_states
-                            .push((identity.clone(), evidence::CheckState::Skipped));
+                        result.check_states.push((
+                            policy.sample_identity(identity.name.clone(), Some(input)),
+                            evidence::CheckState::Skipped,
+                        ));
                     }
                 }
                 result

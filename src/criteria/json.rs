@@ -112,54 +112,92 @@ impl Comparison {
         label: &'static str,
         registered: bool,
     ) -> impl Fn(&V) -> Outcome {
+        let check = self.evaluator(path, label, registered, false);
+        move |value| check(value).0
+    }
+
+    /// Evaluate the check and capture the same selection for bounded standings.
+    pub fn observing<V: Any>(
+        self,
+        path: Option<&'static str>,
+        label: &'static str,
+        registered: bool,
+    ) -> impl Fn(&V) -> (Outcome, Option<String>) {
+        self.evaluator(path, label, registered, true)
+    }
+
+    fn evaluator<V: Any>(
+        self,
+        path: Option<&'static str>,
+        label: &'static str,
+        registered: bool,
+        capture: bool,
+    ) -> impl Fn(&V) -> (Outcome, Option<String>) {
         let json_path = path
             .filter(|p| p.starts_with('$'))
             .map(|p| JsonPath::parse(p).expect("validated JSONPath"));
         move |view| {
-            let value = view as &dyn Any;
-            if let Some(selector) = &json_path {
-                let doc = value.downcast_ref::<Value>().ok_or_else(|| {
-                    ContractViolation::new(label, "JSONPath requires a JSON view")
-                })?;
-                if registered && !(doc.is_object() || doc.is_array()) {
-                    return Err(ContractViolation::new(
-                        label,
-                        "registered JSONPath view must return a mapping or sequence",
-                    ));
+            let mut selected = None;
+            let mut assess = |nodes: &[&Value]| {
+                if capture {
+                    let selection = if path.is_some() {
+                        Value::Array(nodes.iter().map(|v| (*v).clone()).collect())
+                    } else {
+                        nodes.first().map_or(Value::Null, |v| (*v).clone())
+                    };
+                    selected = Some(super::evidence::excerpt(&crate::spec::identity::encode(
+                        &selection,
+                    )));
                 }
-                return evaluate(&self, &selector.query(doc).all(), label);
-            }
-            if let Some(expr) = path {
-                let doc = value.downcast_ref::<XmlDocument>().ok_or_else(|| {
-                    ContractViolation::new(label, "XPath requires a parsed XML view")
-                })?;
-                let xpath = Factory::new()
-                    .build(expr)
-                    .expect("validated XPath")
-                    .expect("nonempty XPath");
-                let selection = xpath
-                    .evaluate(&Context::new(), doc.as_document().root())
-                    .map_err(|e| ContractViolation::new(label, e.to_string()))?;
-                let values = match selection {
-                    XPathValue::Nodeset(ns) => ns
-                        .document_order()
-                        .into_iter()
-                        .map(|n| Value::String(n.string_value()))
-                        .collect(),
-                    v => vec![Value::String(v.string())],
-                };
-                return evaluate(&self, &values.iter().collect::<Vec<_>>(), label);
-            }
-            if let Some(doc) = value.downcast_ref::<Value>() {
-                return evaluate(&self, &[doc], label);
-            }
-            if let Some(text) = value.downcast_ref::<String>() {
-                return evaluate(&self, &[&Value::String(text.clone())], label);
-            }
-            Err(ContractViolation::new(
-                label,
-                "expected a scalar text or JSON view",
-            ))
+                evaluate(&self, nodes, label)
+            };
+            let outcome = (|| {
+                let value = view as &dyn Any;
+                if let Some(selector) = &json_path {
+                    let doc = value.downcast_ref::<Value>().ok_or_else(|| {
+                        ContractViolation::new(label, "JSONPath requires a JSON view")
+                    })?;
+                    if registered && !(doc.is_object() || doc.is_array()) {
+                        return Err(ContractViolation::new(
+                            label,
+                            "registered JSONPath view must return a mapping or sequence",
+                        ));
+                    }
+                    return assess(&selector.query(doc).all());
+                }
+                if let Some(expr) = path {
+                    let doc = value.downcast_ref::<XmlDocument>().ok_or_else(|| {
+                        ContractViolation::new(label, "XPath requires a parsed XML view")
+                    })?;
+                    let xpath = Factory::new()
+                        .build(expr)
+                        .expect("validated XPath")
+                        .expect("nonempty XPath");
+                    let selection = xpath
+                        .evaluate(&Context::new(), doc.as_document().root())
+                        .map_err(|e| ContractViolation::new(label, e.to_string()))?;
+                    let values = match selection {
+                        XPathValue::Nodeset(ns) => ns
+                            .document_order()
+                            .into_iter()
+                            .map(|n| Value::String(n.string_value()))
+                            .collect(),
+                        v => vec![Value::String(v.string())],
+                    };
+                    return assess(&values.iter().collect::<Vec<_>>());
+                }
+                if let Some(doc) = value.downcast_ref::<Value>() {
+                    return assess(&[doc]);
+                }
+                if let Some(text) = value.downcast_ref::<String>() {
+                    return assess(&[&Value::String(text.clone())]);
+                }
+                Err(ContractViolation::new(
+                    label,
+                    "expected a scalar text or JSON view",
+                ))
+            })();
+            (outcome, selected)
         }
     }
 

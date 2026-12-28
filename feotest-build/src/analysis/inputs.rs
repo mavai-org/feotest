@@ -64,6 +64,7 @@ pub struct Corpus {
     pub input_type: Type,
     pub wrapper: Option<syn::ItemStruct>,
     pub entries: Vec<Expr>,
+    pub identities: Vec<Value>,
     pub arguments: Vec<Expr>,
     pub parameters: Vec<Type>,
     pub key: Option<syn::ImplItemFn>,
@@ -185,6 +186,7 @@ impl Corpus {
                 })
                 .collect::<Result<_, String>>()?;
             return Ok(Self {
+                identities: values.to_vec(),
                 input_type: parse_quote!(::std::string::String),
                 wrapper: None,
                 entries,
@@ -203,6 +205,7 @@ impl Corpus {
                 })
                 .collect::<Result<_, String>>()?;
             Ok(Self {
+                identities: values.to_vec(),
                 input_type: parse_quote!(Input),
                 wrapper: Some(parse_quote!(
                     #[derive(Clone, Debug)]
@@ -229,6 +232,7 @@ impl Corpus {
         judged: bool,
     ) -> Result<Self, String> {
         let mut entries = Vec::new();
+        let mut identities = Vec::new();
 
         let (ty, parameters, arguments) = signature.layout();
         for (ordinal, v) in values.iter().enumerate() {
@@ -270,6 +274,7 @@ impl Corpus {
                     (parse_quote!((#(#terms,)*)), v.clone())
                 }
             };
+            identities.push(key.clone());
             let identity = key.to_string();
             let judge_text = key.as_str().unwrap_or(&identity);
             let judge_value: Option<syn::FieldValue> =
@@ -298,6 +303,7 @@ impl Corpus {
         let judge_field: Option<syn::Field> = judged.then(|| parse_quote!(judge_text:&'static str));
         let extra_fields = ordinal_field.into_iter().chain(judge_field);
         Ok(Self {
+            identities,
             input_type: parse_quote!(Input),
             wrapper: Some(
                 parse_quote!(#[derive(Clone,Debug)] pub struct Input{value:#ty,identity:&'static str,#(#extra_fields),*}),

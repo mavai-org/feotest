@@ -50,6 +50,16 @@ pub trait ServiceContract: Send + Sync {
         self.id()
     }
 
+    /// Bounded description of this service input for the experiment record.
+    fn input_excerpt(&self, _input: &Self::Input) -> Option<&str> {
+        None
+    }
+
+    /// Informational service configuration accompanying a measured baseline.
+    fn baseline_factors(&self) -> std::collections::BTreeMap<String, String> {
+        std::collections::BTreeMap::new()
+    }
+
     /// Stable key for one input in a persisted baseline. Text inputs have a
     /// built-in representation. Override this for structured inputs, including
     /// every field that changes the trial. Keys are hashed before persistence.
@@ -474,6 +484,26 @@ impl CovariateContext {
             declarations,
             profile,
         })
+    }
+
+    pub(crate) fn with_contract_assessment<C: ServiceContract>(mut self, contract: &C) -> Self {
+        if let Some(value) = contract
+            .resolve_covariates()
+            .get(crate::spec::ASSESSMENT_KEY)
+        {
+            if let Some(current) = self.profile.get(crate::spec::ASSESSMENT_KEY) {
+                assert_eq!(current, value, "cannot override the assessment fingerprint");
+            } else {
+                self.profile = self
+                    .profile
+                    .extended(&[(crate::spec::ASSESSMENT_KEY.into(), value.into())]);
+                self.declarations.push(CovariateDeclaration::new(
+                    crate::spec::ASSESSMENT_KEY,
+                    CovariateCategory::Configuration,
+                ));
+            }
+        }
+        self
     }
 
     /// The covariate declarations.
