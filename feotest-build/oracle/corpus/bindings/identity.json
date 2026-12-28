@@ -1,0 +1,202 @@
+{
+  "covariate": "mavai:assessment/1",
+  "vectors": [
+    {
+      "name": "retrieval",
+      "resolvedEntries": [
+        [
+          "When does the gallery open?",
+          [
+            "hours"
+          ]
+        ],
+        [
+          "What are the gallery hours and when is entry free?",
+          [
+            "tickets",
+            "hours"
+          ]
+        ]
+      ],
+      "kind": "set",
+      "preimage": "[\"mavai:assessment/1\", [[\"What are the gallery hours and when is entry free?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"], [\"string\", \"tickets\"]]]]], [\"When does the gallery open?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"]]]]]]]",
+      "digest": "3c2507f8ec7348147d3340a726a7e79e949ca713921a8f8d2b6b620b3b0042df"
+    },
+    {
+      "name": "entries-reordered",
+      "resolvedEntries": [
+        [
+          "What are the gallery hours and when is entry free?",
+          [
+            "tickets",
+            "hours"
+          ]
+        ],
+        [
+          "When does the gallery open?",
+          [
+            "hours"
+          ]
+        ]
+      ],
+      "kind": "set",
+      "preimage": "[\"mavai:assessment/1\", [[\"What are the gallery hours and when is entry free?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"], [\"string\", \"tickets\"]]]]], [\"When does the gallery open?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"]]]]]]]",
+      "digest": "3c2507f8ec7348147d3340a726a7e79e949ca713921a8f8d2b6b620b3b0042df"
+    },
+    {
+      "name": "set-reordered-with-duplicate",
+      "resolvedEntries": [
+        [
+          "When does the gallery open?",
+          [
+            "hours"
+          ]
+        ],
+        [
+          "What are the gallery hours and when is entry free?",
+          [
+            "hours",
+            "tickets",
+            "hours"
+          ]
+        ]
+      ],
+      "kind": "set",
+      "preimage": "[\"mavai:assessment/1\", [[\"What are the gallery hours and when is entry free?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"], [\"string\", \"tickets\"]]]]], [\"When does the gallery open?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"]]]]]]]",
+      "digest": "3c2507f8ec7348147d3340a726a7e79e949ca713921a8f8d2b6b620b3b0042df"
+    },
+    {
+      "name": "duplicate-occurrence",
+      "resolvedEntries": [
+        [
+          "When does the gallery open?",
+          [
+            "hours"
+          ]
+        ],
+        [
+          "What are the gallery hours and when is entry free?",
+          [
+            "tickets",
+            "hours"
+          ]
+        ],
+        [
+          "When does the gallery open?",
+          [
+            "hours"
+          ]
+        ]
+      ],
+      "kind": "set",
+      "preimage": "[\"mavai:assessment/1\", [[\"What are the gallery hours and when is entry free?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"], [\"string\", \"tickets\"]]]]], [\"When does the gallery open?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"]]]]], [\"When does the gallery open?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"]]]]]]]",
+      "digest": "ef47f9b292c4ca486e910edea618ff8557777f101148d48954e4b4e95aa69a35"
+    },
+    {
+      "name": "swapped-between-questions",
+      "resolvedEntries": [
+        [
+          "When does the gallery open?",
+          [
+            "tickets",
+            "hours"
+          ]
+        ],
+        [
+          "What are the gallery hours and when is entry free?",
+          [
+            "hours"
+          ]
+        ]
+      ],
+      "kind": "set",
+      "preimage": "[\"mavai:assessment/1\", [[\"What are the gallery hours and when is entry free?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"]]]]], [\"When does the gallery open?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"], [\"string\", \"tickets\"]]]]]]]",
+      "digest": "9c535017087abcff9029f31416f1b72043d8952f51dce4047ccae94a3380c76e"
+    },
+    {
+      "name": "unused-binding",
+      "unused": {
+        "unread": "different"
+      },
+      "resolvedEntries": [
+        [
+          "When does the gallery open?",
+          [
+            "hours"
+          ]
+        ],
+        [
+          "What are the gallery hours and when is entry free?",
+          [
+            "tickets",
+            "hours"
+          ]
+        ]
+      ],
+      "kind": "set",
+      "preimage": "[\"mavai:assessment/1\", [[\"What are the gallery hours and when is entry free?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"], [\"string\", \"tickets\"]]]]], [\"When does the gallery open?\", [[\"expected-passages\", 0, \"parses\", \"raw\", null, null, false, null, \"ids\"], [\"expected-passages\", 1, \"equals-set\", \"ids\", \"$[*]\", null, false, null, [[\"string\", \"hours\"]]]]]]]",
+      "digest": "3c2507f8ec7348147d3340a726a7e79e949ca713921a8f8d2b6b620b3b0042df"
+    },
+    {
+      "name": "file",
+      "rubricFile": "reference.txt",
+      "resolvedEntries": [
+        [
+          "When does the gallery open?",
+          "Opening time is 6 pm."
+        ]
+      ],
+      "kind": "rubric",
+      "preimage": "[\"mavai:assessment/1\", [[\"When does the gallery open?\", [[\"answered\", 0, \"judge\", \"raw\", null, \"answered\", false, null, null], [\"equivalent\", 0, \"judge\", \"raw\", null, \"equivalent\", false, null, \"Opening time is 6 pm.\"]]]]]",
+      "digest": "f4e0e19984a6b53f8f11d7f8f73f5c19bb6c6b4e8f1e16672469b5992cf00edb"
+    },
+    {
+      "name": "renamed-file",
+      "rubricFile": "renamed.txt",
+      "resolvedEntries": [
+        [
+          "When does the gallery open?",
+          "Opening time is 6 pm."
+        ]
+      ],
+      "kind": "rubric",
+      "preimage": "[\"mavai:assessment/1\", [[\"When does the gallery open?\", [[\"answered\", 0, \"judge\", \"raw\", null, \"answered\", false, null, null], [\"equivalent\", 0, \"judge\", \"raw\", null, \"equivalent\", false, null, \"Opening time is 6 pm.\"]]]]]",
+      "digest": "f4e0e19984a6b53f8f11d7f8f73f5c19bb6c6b4e8f1e16672469b5992cf00edb"
+    },
+    {
+      "name": "file-edited",
+      "rubricFile": "reference.txt",
+      "resolvedEntries": [
+        [
+          "When does the gallery open?",
+          "Opening time is 5 pm."
+        ]
+      ],
+      "kind": "rubric",
+      "preimage": "[\"mavai:assessment/1\", [[\"When does the gallery open?\", [[\"answered\", 0, \"judge\", \"raw\", null, \"answered\", false, null, null], [\"equivalent\", 0, \"judge\", \"raw\", null, \"equivalent\", false, null, \"Opening time is 5 pm.\"]]]]]",
+      "digest": "b4784f91bf5a828d3131905dc45db901fdd13424054f76411eb77ac8c23cdb90"
+    }
+  ],
+  "matchGroups": [
+    [
+      "retrieval",
+      "entries-reordered",
+      "set-reordered-with-duplicate",
+      "unused-binding"
+    ],
+    [
+      "duplicate-occurrence"
+    ],
+    [
+      "swapped-between-questions"
+    ],
+    [
+      "file",
+      "renamed-file"
+    ],
+    [
+      "file-edited"
+    ]
+  ],
+  "historicalWithoutAssessment": "no-match-for-bound-run"
+}

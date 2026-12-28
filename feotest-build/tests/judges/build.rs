@@ -18,6 +18,21 @@ fn main() -> Result<(), String> {
         assert!(refusal.contains(category), "{case}: {refusal}");
     }
     for (module, contract, services) in [
+        ("passages", "contract-bound-passages", "services-museum"),
+        (
+            "legacy_passages",
+            "contract-legacy-passages",
+            "services-museum",
+        ),
+        ("visitor", "contract-bound-visitor", "services-museum"),
+        ("repeat", "contract-bound-repeat-file", "services-museum"),
+        ("mixed", "contract-bound-mixed-sparse", "services-museum"),
+        ("set_forms", "contract-bound-set-forms", "services-museum"),
+        (
+            "simple_forms",
+            "contract-bound-simple-forms",
+            "services-museum",
+        ),
         ("criterion", "contract-judge-criterion", "services-judges"),
         ("post", "contract-judge-postconditions", "services-judges"),
         (

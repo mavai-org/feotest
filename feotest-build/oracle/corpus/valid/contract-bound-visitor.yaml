@@ -1,0 +1,16 @@
+format: mavai-contract/1
+contract: desk-visitor-questions
+service: visitor-desk
+criteria:
+  - name: answered
+    judge: answered
+  - name: equivalent
+    judge: equivalent
+    rubric: {from-input: reference-answer}
+inputs:
+  - input: When does the gallery open?
+    values:
+      reference-answer: Opening time is 10 am.
+  - input: When is entry free?
+    values:
+      reference-answer: There is no admission charge on Tuesdays.

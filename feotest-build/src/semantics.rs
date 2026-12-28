@@ -245,6 +245,16 @@ pub fn minimum(set: &Value, n: usize) -> std::result::Result<usize, String> {
         .filter(|c| *c < n)
         .ok_or_else(|| "set-of-min-present-bounds".into())
 }
+pub fn literal_operand(op: &str, value: &Value) -> Result {
+    match op {
+        "matches" => regex::Regex::new(value.as_str().expect("validated pattern"))
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
+        "set-of" => set_claim(value),
+        _ => Ok(()),
+    }
+}
+
 fn set_claim(set: &Value) -> Result {
     let required = unique_members(set, "required");
     let optional = unique_members(set, "optional");
@@ -299,7 +309,7 @@ fn subject(form: &Value, views: &BTreeMap<&str, &str>, default: Option<&str>) ->
             return Err(format!("selection-expression-invalid: {path}"));
         }
     }
-    if let Some(set) = form.get("set-of") {
+    if let Some(set) = form.get("set-of").filter(|v| v.get("from-input").is_none()) {
         set_claim(set)?;
     }
     Ok(())

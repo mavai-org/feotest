@@ -35,6 +35,9 @@ covers:
   - mavai-services/1
 
 categories:
+  binding-shape: { spec: "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", refusal: structural }
+  binding-missing: { spec: "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", refusal: semantic }
+  binding-invalid: { spec: "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", refusal: semantic }
   # ── mavai-contract/1 ──────────────────────────────────────────────
   format-identifier: { spec: "MAVAI-CONTRACT-FORMAT.md Part I (Keys)", refusal: structural }
   missing-required-key: { spec: "MAVAI-CONTRACT-FORMAT.md Part I (Keys)", refusal: structural }
@@ -351,3 +354,27 @@ corpus:
   - { file: retry-attempts-missing.yaml, format: mavai-services/1, outcome: refused, category: retry-attempts-missing }
   - { file: retry-unknown-key.yaml, format: mavai-services/1, outcome: refused, category: retry-unknown-key }
   - { file: retry-on-user-type.yaml, format: mavai-services/1, outcome: refused, category: retry-on-user-type, requires: ["type:triage"] }
+
+  # Input-bound comparison and judge operands
+  - {"file": "services-museum.yaml", "format": "mavai-services/1", "outcome": "loads", "spec": "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)"}
+  - {"file": "contract-bound-passages.yaml", "format": "mavai-contract/1", "outcome": "loads", "spec": "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", "services": "services-museum.yaml"}
+  - {"file": "contract-bound-visitor.yaml", "format": "mavai-contract/1", "outcome": "loads", "spec": "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", "services": "services-museum.yaml"}
+  - {"file": "contract-legacy-passages.yaml", "format": "mavai-contract/1", "outcome": "loads", "spec": "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", "services": "services-museum.yaml"}
+  - {"file": "contract-bound-repeat-file.yaml", "format": "mavai-contract/1", "outcome": "loads", "spec": "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", "services": "services-museum.yaml"}
+  - {"file": "contract-bound-mixed-sparse.yaml", "format": "mavai-contract/1", "outcome": "loads", "spec": "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)"}
+  - {"file": "contract-bound-set-forms.yaml", "format": "mavai-contract/1", "outcome": "loads", "spec": "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)"}
+  - {"file": "contract-bound-simple-forms.yaml", "format": "mavai-contract/1", "outcome": "loads", "spec": "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)"}
+  - {"file": "bound-missing-later.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-missing"}
+  - {"file": "bound-wrong-element.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-invalid"}
+  - {"file": "bound-reference-extra-key.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-shape"}
+  - {"file": "bound-selector.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-shape"}
+  - {"file": "bound-operator-name.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-shape"}
+  - {"file": "bound-threshold.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-shape"}
+  - {"file": "bound-wrapper-key.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-shape"}
+  - {"file": "bound-invalid-regex.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-invalid"}
+  - {"file": "bound-null-flag.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-shape"}
+  - {"file": "bound-rubric-without-judge.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-shape"}
+  - {"file": "bound-stock-forbids-rubric.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "judge-stock-takes-no-rubric", "services": "services-museum.yaml"}
+  - {"file": "bound-missing-file.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-invalid", "services": "services-museum.yaml"}
+  - {"file": "bound-invalid-graded-set.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-invalid"}
+  - {"file": "bound-legacy-multiple-criteria.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "expected-requires-single-criterion", "services": "services-museum.yaml"}

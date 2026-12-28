@@ -140,7 +140,11 @@ impl Resources<'_> {
     }
 }
 
-pub fn resolve(path: &Path, data: &mut Value, contract: bool) -> Result<(), String> {
+pub fn resolve(
+    path: &Path,
+    data: &mut Value,
+    contract: bool,
+) -> Result<crate::operands::Tables, String> {
     let directory = path.parent().unwrap_or_else(|| Path::new("."));
     let mut resources = Resources {
         directory,
@@ -175,7 +179,9 @@ pub fn resolve(path: &Path, data: &mut Value, contract: bool) -> Result<(), Stri
             .roots
             .insert(name.to_owned(), Root { path, used: false });
     }
+    let mut operands = crate::operands::Tables::new();
     if contract {
+        operands = crate::operands::resolve(data, |rubric| resources.text(rubric))?;
         resources.contract(data)?;
     } else {
         for (_, service) in data["services"]
@@ -220,5 +226,5 @@ pub fn resolve(path: &Path, data: &mut Value, contract: bool) -> Result<(), Stri
     if let Some((name, _)) = resources.roots.iter().find(|(_, root)| !root.used) {
         return Err(format!("roots-dead-declaration: {name}"));
     }
-    Ok(())
+    Ok(operands)
 }

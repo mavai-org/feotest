@@ -3,15 +3,20 @@ mod analysis;
 mod bindings;
 pub use bindings::{Binding, DefaultValue, Inputs, Scalar};
 mod grammar;
+mod operands;
 mod resources;
 mod semantics;
 mod symbols;
 mod syntax;
 
+#[cfg(test)]
 use serde_json::Value;
 use std::{env, fs, path::Path};
 
-fn load(path: &Path, document: grammar::Document) -> Result<serde_yaml::Value, String> {
+fn load(
+    path: &Path,
+    document: grammar::Document,
+) -> Result<(serde_yaml::Value, operands::Tables), String> {
     let source = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut value: serde_yaml::Value =
         serde_yaml::from_str(&source).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -19,17 +24,18 @@ fn load(path: &Path, document: grammar::Document) -> Result<serde_yaml::Value, S
     document
         .validate(&data)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    resources::resolve(
+    let operands = resources::resolve(
         path,
         &mut value,
         matches!(document, grammar::Document::Contract),
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(value)
+    Ok((value, operands))
 }
 
+#[cfg(test)]
 fn read(path: &Path, document: grammar::Document) -> Result<Value, String> {
-    serde_json::to_value(load(path, document)?).map_err(|e| format!("{}: {e}", path.display()))
+    serde_json::to_value(load(path, document)?.0).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Compile a text contract with one normative substring check and a single local service.
@@ -70,9 +76,11 @@ pub fn compile_with_bindings(
     for path in [contract_path, services_path] {
         resources::watch(path)?;
     }
-    let authored_services = load(services_path, grammar::Document::Services)?;
+    let (authored_services, _) = load(services_path, grammar::Document::Services)?;
     let services = serde_json::to_value(&authored_services).map_err(|e| e.to_string())?;
-    let contract = read(contract_path, grammar::Document::Contract)?;
+    let (authored, operands) = load(contract_path, grammar::Document::Contract)?;
+    let contract =
+        serde_json::to_value(authored).map_err(|e| format!("{}: {e}", contract_path.display()))?;
     let mut symbols = symbols::Symbols::default();
     symbols.register("scorer", "pass-rate");
     for b in bindings {
@@ -90,9 +98,16 @@ pub fn compile_with_bindings(
         .map_err(|e| format!("{}: {e}", services_path.display()))?;
     semantics::contract(&contract, Some(&services), &symbols)
         .map_err(|e| format!("{}: {e}", contract_path.display()))?;
+    let legacy = contract["inputs"].as_array().and_then(|entries| {
+        entries
+            .iter()
+            .position(|entry| entry.get("expected").is_some())
+    });
+    let mut declaration: syntax::Contract = serde_json::from_value(contract)
+        .map_err(|e| format!("{}: {e}", contract_path.display()))?;
+    declaration.operands = operands;
     let program = analysis::check(
-        serde_json::from_value(contract)
-            .map_err(|e| format!("{}: {e}", contract_path.display()))?,
+        declaration,
         serde_yaml::from_value(authored_services)
             .map_err(|e| format!("{}: {e}", services_path.display()))?,
         bindings,
@@ -101,7 +116,14 @@ pub fn compile_with_bindings(
     let out = env::var_os("OUT_DIR").ok_or("Cargo build script requires OUT_DIR")?;
     let file = Path::new(&out).join("feotest_contract.rs");
     fs::write(&file, prettyplease::unparse(&program.rust()))
-        .map_err(|e| format!("{}: {e}", file.display()))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    if let Some(i) = legacy {
+        println!(
+            "cargo:warning={}: inputs[{i}].expected is deprecated; use criterion checks with values and from-input. Existing scoring is preserved in mavai-contract/1.",
+            contract_path.display()
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

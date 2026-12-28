@@ -1,0 +1,48 @@
+# Each sequence drives these zero-based input occurrences once, in order.
+retrieval:
+  contracts: [contract-bound-passages.yaml, contract-legacy-passages.yaml]
+  warningsPerLoad: [0, 1]
+  serviceResponse: '["hours"]'
+  observations:
+    - {inputIndex: 0, parses: pass, equals-set: pass, expected-passages: pass}
+    - {inputIndex: 1, parses: pass, equals-set: fail, expected-passages: fail}
+  criterionCounts: {pass: 1, fail: 1, undecided: 0}
+  judgeCalls: 0
+visitor:
+  contract: contract-bound-visitor.yaml
+  warningsPerLoad: 0
+  observations:
+    - inputIndex: 0
+      response: Opening time is 6 pm.
+      equivalentRubric: Opening time is 10 am.
+      answered: pass
+      equivalent: fail
+    - inputIndex: 1
+      response: There is no admission charge on Tuesdays.
+      equivalentRubric: There is no admission charge on Tuesdays.
+      answered: pass
+      equivalent: pass
+repeat:
+  contract: contract-bound-repeat-file.yaml
+  warningsPerLoad: 0
+  observations:
+    - {inputIndex: 1, response: Opening time is 6 pm., equivalentRubric: Opening time is 6 pm., answered: pass, equivalent: pass}
+    - {inputIndex: 0, response: Opening time is 6 pm., equivalentRubric: Opening time is 10 am., answered: pass, equivalent: fail}
+mixed:
+  contract: contract-bound-mixed-sparse.yaml
+  warningsPerLoad: 1
+  serviceResponse: hours
+  observations:
+    - {inputIndex: 0, criterionCheck: pass, legacyOptionalCheck: fail, correct: pass}
+    - {inputIndex: 1, criterionCheck: fail, legacyOptionalCheck: skipped, correct: fail}
+legacyJudge:
+  contract: contract-judge-per-input-rubric.yaml
+  warningsPerLoad: 1
+  # Existing conditional judge runs on the first two inputs only.
+  equivalentCallsByInput: [1, 1, 0]
+  failedDelivery: {judgeCalls: 0, scoredAsJudgeFailure: false}
+delivery:
+  # Distinguish an unavailable judge from a delivered negative decision.
+  serviceUndelivered: {judgeCalls: 0}
+  equivalentUndeliveredAfterRetries: {equivalentPass: 0, equivalentFail: 0, equivalentUndecided: 1}
+  equivalentCannotJudge: {equivalentPass: 0, equivalentFail: 0, equivalentUndecided: 1}

@@ -25,6 +25,11 @@ pub enum Check<V> {
         policy: CheckPolicy,
         check: super::view::ViewCheck<V>,
     },
+    Bound {
+        name: String,
+        policy: CheckPolicy,
+        check: super::view::ViewCheck<V>,
+    },
     Scoped {
         name: String,
         policy: CheckPolicy,
@@ -52,6 +57,7 @@ impl<V> Check<V> {
         match self {
             Self::Plain { name, .. }
             | Self::View { name, .. }
+            | Self::Bound { name, .. }
             | Self::Scoped { name, .. }
             | Self::PerInput { name, .. } => name.clone(),
             Self::Judged(part) => part.judge.name().to_owned(),
@@ -67,7 +73,9 @@ impl<V> Check<V> {
 
     pub(super) fn policy(&self) -> CheckPolicy {
         match self {
-            Self::Scoped { policy, .. } | Self::View { policy, .. } => policy.clone(),
+            Self::Scoped { policy, .. }
+            | Self::View { policy, .. }
+            | Self::Bound { policy, .. } => policy.clone(),
             Self::Judged(part) => part.policy.clone(),
             _ => CheckPolicy::default(),
         }
@@ -175,7 +183,12 @@ pub fn run_checks<V>(
             Check::Plain { name, check } => {
                 tally.deterministic(name.clone().into(), check(value));
             }
-            Check::View {
+            Check::Bound {
+                name,
+                policy,
+                check,
+            }
+            | Check::View {
                 name,
                 policy,
                 check,

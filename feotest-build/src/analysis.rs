@@ -11,7 +11,7 @@ mod rust;
 use std::path::Path;
 
 use super::bindings::{Binding, Registry, Resolved};
-use super::syntax::{Contract, Input, Services};
+use super::syntax::{Contract, Services};
 
 pub struct CheckedContract {
     id: String,
@@ -68,10 +68,7 @@ pub fn check(
     }
     let mut criteria = criteria::Criteria::bind(&declaration, bindings)?;
     criteria.resolve_judges(&definitions)?;
-    let indexed = declaration
-        .inputs
-        .iter()
-        .any(|i| matches!(i, Input::Expected { .. }));
+    let indexed = declaration.inputs.iter().any(|i| i.expected.is_some()) || criteria.bound();
     let experiments = experiments::Plan::bind(&definitions, &declaration.service, bindings)?;
     let service = resolve_service(definitions, &declaration.service, bindings)?;
     let inputs = inputs::Corpus::bind(

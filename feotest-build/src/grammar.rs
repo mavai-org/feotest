@@ -25,6 +25,33 @@ fn validator(schema: &str) -> Validator {
     jsonschema::draft202012::new(&schema).expect("embedded oracle schema is valid")
 }
 
+/// Validate the resolved value with the oracle's existing literal-only operand grammar.
+pub fn literal_operand(op: &str, value: &Value) -> Result<(), String> {
+    static LITERALS: LazyLock<std::collections::BTreeMap<String, Validator>> =
+        LazyLock::new(|| {
+            let contract: Value = serde_json::from_str(include_str!(
+                "../oracle/schemas/mavai-contract-1.schema.json"
+            ))
+            .expect("embedded schema");
+            contract["$defs"]["expectedEntry"]["properties"]
+                .as_object()
+                .expect("expected form schema")
+                .keys()
+                .map(|op| {
+                    let schema = serde_json::json!({
+                        "$ref": format!("#/$defs/expectedEntry/properties/{op}"),
+                        "$defs": contract["$defs"]
+                    });
+                    (
+                        op.clone(),
+                        jsonschema::draft202012::new(&schema).expect("embedded operand schema"),
+                    )
+                })
+                .collect()
+        });
+    LITERALS[op].validate(value).map_err(|e| e.to_string())
+}
+
 impl Document {
     pub fn validate(self, value: &Value) -> Result<(), String> {
         let validator = match self {

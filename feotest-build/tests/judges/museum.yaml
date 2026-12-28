@@ -1,0 +1,20 @@
+format: mavai-mock-lm/1
+seed: 20261228
+models:
+  mock/catalogue:
+    rules:
+      - answer: {json: [hours]}
+  mock/visitor-desk:
+    rules:
+      - when: {user-matches: 'entry free'}
+        answer: {text: 'There is no admission charge on Tuesdays.'}
+      - answer: {text: 'Opening time is 6 pm.'}
+  mock/museum-judge:
+    rules:
+      - when: {user-matches: '"rubric":\s*"Opening time is 10 am\."'}
+        answer: {json: {reasoning: 'The opening times differ.', verdict: fail}}
+      - when: {user-matches: '"rubric":\s*"(Opening time is 6 pm\.|There is no admission charge on Tuesdays\.)"'}
+        answer: {json: {reasoning: 'The reference agrees.', verdict: pass}}
+      - when: {system-matches: 'provides what the input asked for'}
+        answer: {json: {reasoning: 'The response addresses the question.', verdict: pass}}
+      - answer: {json: {reasoning: 'Unexpected request.', verdict: cannot-judge}}

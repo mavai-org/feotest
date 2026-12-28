@@ -101,5 +101,12 @@
   "retry-attempts-not-positive.yaml": {"category": "retry-attempts-range", "path": "/services/support-agent/configuration/retry/attempts", "value": 1},
   "retry-attempts-missing.yaml": {"category": "retry-attempts-missing", "path": "/services/support-agent/configuration/retry/attempts", "value": 1},
   "retry-unknown-key.yaml": {"category": "retry-unknown-key", "path": "/services/support-agent/configuration/retry/backoff"},
-  "retry-on-user-type.yaml": {"category": "retry-on-user-type", "path": "/services/triage/configuration/retry"}
+  "retry-on-user-type.yaml": {"category": "retry-on-user-type", "path": "/services/triage/configuration/retry"},
+  "bound-selector.yaml": {"category": "binding-shape", "path": "/criteria/0/postconditions/1/path", "value": "$[*]"},
+  "bound-null-flag.yaml": {"category": "binding-shape", "path": "/criteria/0/is-null", "value": true},
+  "bound-reference-extra-key.yaml": {"category": "binding-shape", "path": "/criteria/0/postconditions/1/equals-set/extra"},
+  "bound-rubric-without-judge.yaml": {"category": "binding-shape", "path": "/criteria/0/rubric"},
+  "bound-operator-name.yaml": {"category": "binding-shape", "path": "/criteria/0/postconditions/0/parses", "value": "ids"},
+  "bound-threshold.yaml": {"category": "binding-shape", "path": "/criteria/0/threshold", "value": 0.8},
+  "bound-wrapper-key.yaml": {"category": "binding-shape", "path": "/inputs/0/typo"}
 }

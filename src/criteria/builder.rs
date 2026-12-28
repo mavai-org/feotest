@@ -267,6 +267,54 @@ impl<O: 'static, S> CriterionBuild<O, S> {
         })
     }
 
+    /// Check a criterion-owned operand selected by the current input.
+    ///
+    /// # Panics
+    /// Evaluating this check requires a sample with the contract input.
+    #[must_use]
+    pub fn satisfies_bound(
+        self,
+        name: impl Into<String>,
+        policy: CheckPolicy,
+        predicate: InputCheck<O>,
+    ) -> CriterionBuild<O, Constrained> {
+        self.constrained(Check::Bound {
+            name: name.into(),
+            policy,
+            check: Box::new(move |output, reach| {
+                Ok(predicate.check(
+                    reach.input.expect("bound check requires sample input"),
+                    output,
+                ))
+            }),
+        })
+    }
+
+    /// Check a shared view using an operand selected by the current input.
+    ///
+    /// # Panics
+    /// Evaluating this check requires a sample with the contract input.
+    #[must_use]
+    pub fn satisfies_bound_view<V: 'static>(
+        self,
+        name: impl Into<String>,
+        policy: CheckPolicy,
+        view: super::SharedView<O, V>,
+        predicate: InputCheck<V>,
+    ) -> CriterionBuild<O, Constrained> {
+        self.constrained(Check::Bound {
+            name: name.into(),
+            policy,
+            check: Box::new(move |output, reach| {
+                let value = view.value(output, &mut reach.views)?;
+                Ok(predicate.check(
+                    reach.input.expect("bound check requires sample input"),
+                    &value,
+                ))
+            }),
+        })
+    }
+
     /// Adds a named postcondition judging the output `O`.
     ///
     /// The first `satisfies` moves the builder into the [`Constrained`] state,
