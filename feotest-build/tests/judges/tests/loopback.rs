@@ -118,3 +118,57 @@ fn failure_and_exhaustion_cases_use_only_their_own_local_server() {
         assert_eq!(records.len(), count, "{model}");
     }
 }
+
+#[test]
+fn bound_museum_compares_by_input_occurrence_and_routes_only_the_rubric() {
+    let server = Server::start(Config::from_path("museum.yaml").unwrap()).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_declared-judges"))
+        .arg("museum")
+        .env_clear()
+        .env(
+            "MAVAI_LLM_ENDPOINT",
+            format!("{}/v1/chat/completions", server.url()),
+        )
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let requests: Vec<Value> = ureq::get(&format!("{}/__mock/requests", server.url()))
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(requests.len(), 16);
+    let questions = [
+        "When does the gallery open?",
+        "When is entry free?",
+        "When does the gallery open?",
+        "When does the gallery open?",
+    ];
+    let responses = [
+        "Opening time is 6 pm.",
+        "There is no admission charge on Tuesdays.",
+        "Opening time is 6 pm.",
+        "Opening time is 6 pm.",
+    ];
+    let references = [
+        "Opening time is 10 am.",
+        "There is no admission charge on Tuesdays.",
+        "Opening time is 6 pm.",
+        "Opening time is 10 am.",
+    ];
+    for (i, trial) in requests[4..].chunks_exact(3).enumerate() {
+        assert_eq!(trial[0]["body"]["model"], "mock/visitor-desk");
+        assert_eq!(trial[0]["body"]["messages"][1]["content"], questions[i]);
+        for (ordinal, judge) in trial[1..].iter().enumerate() {
+            assert_eq!(judge["body"]["model"], "mock/museum-judge");
+            let text = judge["body"]["messages"][1]["content"].as_str().unwrap();
+            let (_, data) = text.split_once("\n\n{").unwrap();
+            let request: Value = serde_json::from_str(&format!("{{{data}")).unwrap();
+            let mut expected = serde_json::json!({"input":questions[i],"response":responses[i]});
+            if ordinal == 1 {
+                expected["rubric"] = serde_json::json!(references[i]);
+            }
+            assert_eq!(request, expected);
+        }
+    }
+}

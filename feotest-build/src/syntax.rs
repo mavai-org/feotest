@@ -10,6 +10,8 @@ pub struct Contract {
     pub id: String,
     pub service: String,
     pub inputs: Vec<Input>,
+    #[serde(skip)]
+    pub operands: crate::operands::Tables,
     pub confidence: Option<f64>,
     pub latency: Option<Latency>,
     pub intent: Option<String>,
@@ -33,13 +35,22 @@ pub struct Latency {
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
-pub enum Input {
-    Expected {
-        input: serde_json::Value,
-        expected: Forms,
-    },
-    Plain(serde_json::Value),
+#[serde(from = "serde_json::Value")]
+pub struct Input {
+    pub value: serde_json::Value,
+    pub expected: Option<Forms>,
+}
+impl From<serde_json::Value> for Input {
+    fn from(mut value: serde_json::Value) -> Self {
+        let expected = value
+            .as_object_mut()
+            .and_then(|m| m.remove("expected"))
+            .map(|f| serde_json::from_value(f).expect("validated expected forms"));
+        if value.get("response").is_none() && value.get("input").is_some() {
+            value = value["input"].take();
+        }
+        Self { value, expected }
+    }
 }
 #[derive(Deserialize)]
 #[serde(untagged)]

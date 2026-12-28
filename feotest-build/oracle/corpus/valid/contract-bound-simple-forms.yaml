@@ -1,0 +1,50 @@
+format: mavai-contract/1
+contract: museum-comparison
+service: catalogue
+criteria:
+- name: check-equals
+  equals:
+    from-input: text
+- name: check-one-of
+  one-of:
+    from-input: choices
+- name: check-matches
+  matches:
+    from-input: regex
+- name: check-not-equals
+  not-equals:
+    from-input: text
+- name: check-equals-ci
+  equals-ci:
+    from-input: text
+- name: check-lt
+  lt:
+    from-input: limit
+- name: check-le
+  le:
+    from-input: limit
+- name: check-gt
+  gt:
+    from-input: limit
+- name: check-ge
+  ge:
+    from-input: limit
+- name: check-eq
+  eq:
+    from-input: limit
+- name: check-ne
+  ne:
+    from-input: limit
+- name: check-is
+  is:
+    from-input: flag
+inputs:
+- input: question
+  values:
+    text: open
+    choices:
+    - open
+    - closed
+    regex: ^open
+    limit: 10
+    flag: true

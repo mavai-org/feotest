@@ -1,0 +1,25 @@
+format: mavai-contract/1
+contract: retrieved-passages
+service: catalogue
+transforms:
+  ids: json
+criteria:
+- name: expected-passages
+  threshold:
+    from-input: limit
+  postconditions:
+  - parses: ids
+  - in: ids
+    path: $[*]
+    equals-set:
+      from-input: passage-ids
+inputs:
+- input: When does the gallery open?
+  values:
+    passage-ids:
+    - hours
+- input: What are the gallery hours and when is entry free?
+  values:
+    passage-ids:
+    - tickets
+    - hours

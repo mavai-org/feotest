@@ -1,0 +1,24 @@
+format: mavai-services/1
+services:
+  catalogue:
+    type: language-model
+    configuration:
+      model: mock/catalogue
+      system-prompt: Answer the museum visitor.
+  visitor-desk:
+    type: language-model
+    configuration:
+      model: mock/visitor-desk
+      system-prompt: Answer the museum visitor.
+  answered:
+    type: language-model-judge
+    configuration:
+      model: mock/museum-judge
+      system-prompt:
+        stock: judge/answers-the-question@1
+  equivalent:
+    type: language-model-judge
+    configuration:
+      model: mock/museum-judge
+      system-prompt:
+        stock: judge/equivalent@1

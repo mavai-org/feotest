@@ -13,6 +13,13 @@ macro_rules! module {
     };
 }
 mod native;
+module!(passages);
+module!(legacy_passages);
+module!(visitor);
+module!(repeat);
+module!(mixed);
+module!(set_forms);
+module!(simple_forms);
 module!(criterion);
 module!(rubrics);
 module!(post);
@@ -67,6 +74,60 @@ fn main() {
     );
     let endpoint = std::env::var("MAVAI_LLM_ENDPOINT").unwrap();
     assert!(endpoint.starts_with("http://127.0.0.1:"));
+    if std::env::args().nth(1).as_deref() == Some("museum") {
+        let expected = vec![vec![Pass], vec![Fail]];
+        assert_eq!(
+            outcomes(passages::Contract::new(), passages::inputs()),
+            expected
+        );
+        assert_eq!(
+            outcomes(legacy_passages::Contract::new(), legacy_passages::inputs()),
+            expected
+        );
+        assert_eq!(
+            outcomes(visitor::Contract::new(), visitor::inputs()),
+            vec![vec![Pass, Fail], vec![Pass, Pass]]
+        );
+        let mut inputs = repeat::inputs();
+        inputs.reverse();
+        assert_eq!(
+            outcomes(repeat::Contract::new(), inputs),
+            vec![vec![Pass, Pass], vec![Pass, Fail]]
+        );
+        // The set claim, selection cardinality and scalar comparators are emitted
+        // as typed predicates too. Exercise them without additional model traffic.
+        let sets = set_forms::Contract::new().criteria();
+        let inputs = set_forms::inputs();
+        for (i, response, outcome) in [
+            (0, r#"["hours"]"#, Fail),
+            (1, r#"["tickets","hours"]"#, Pass),
+        ] {
+            let text = response.to_string();
+            let result = sets
+                .evaluate_sample(&Sample::new(&inputs[i], &text), &mut TokenLedger::new())
+                .unwrap();
+            assert_eq!(result[0].outcome(), outcome);
+        }
+        let simple = simple_forms::Contract::new().criteria();
+        let inputs = simple_forms::inputs();
+        let text = "open".to_string();
+        let result = simple
+            .evaluate_sample(&Sample::new(&inputs[0], &text), &mut TokenLedger::new())
+            .unwrap();
+        let states: Vec<_> = result.iter().map(|r| r.outcome()).collect();
+        assert_eq!(&states[..5], &[Pass, Pass, Pass, Fail, Pass]);
+        let contract = mixed::Contract::new();
+        let criteria = contract.criteria();
+        for (input, outcome) in mixed::inputs().iter().zip([Pass, Fail]) {
+            let response = "hours".to_string();
+            let sample = Sample::new(input, &response);
+            let results = criteria
+                .evaluate_sample(&sample, &mut TokenLedger::new())
+                .unwrap();
+            assert_eq!(results[0].outcome(), outcome);
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("compare") {
         native::compare();
         return;

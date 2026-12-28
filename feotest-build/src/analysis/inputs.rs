@@ -169,12 +169,7 @@ impl Corpus {
         indexed: bool,
         judged: bool,
     ) -> Result<Self, String> {
-        let values: Vec<_> = inputs
-            .into_iter()
-            .map(|i| match i {
-                Input::Expected { input, .. } | Input::Plain(input) => input,
-            })
-            .collect();
+        let values: Vec<_> = inputs.into_iter().map(|i| i.value).collect();
         if matches!(signature, Signature::Text) {
             return Self::text(&values, indexed);
         }

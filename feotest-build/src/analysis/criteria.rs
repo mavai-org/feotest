@@ -42,8 +42,9 @@ pub(super) struct Check {
 pub(super) enum Op {
     Judge {
         name: String,
-        rubric: Option<String>,
+        rubric: Option<Rubric>,
     },
+    Bound(&'static str, Vec<syn::Expr>),
     Contains(String),
     Equals(String),
     NotEquals(String),
@@ -53,6 +54,11 @@ pub(super) enum Op {
     Boolean(bool),
     Null,
     Comparison(&'static str, syn::Expr),
+}
+
+pub(super) enum Rubric {
+    Literal(String),
+    Bound(Vec<String>),
 }
 
 fn diagnostic(msg: impl Into<String>) -> Diagnostic {
@@ -71,6 +77,30 @@ fn extension(
         .map_err(|e| Diagnostic::Registration(format!("{namespace} {name}: {e}")))
 }
 impl Op {
+    fn comparison(&self) -> syn::Expr {
+        match self {
+            Self::Comparison(_, expr) => expr.clone(),
+            Self::Boolean(value) => {
+                syn::parse_quote!(::feotest::criteria::json::Comparison::Boolean(#value))
+            }
+            Self::Null => syn::parse_quote!(::feotest::criteria::json::Comparison::Null),
+            Self::Equals(text) => {
+                syn::parse_quote!(::feotest::criteria::json::Comparison::Equals(#text))
+            }
+            Self::NotEquals(text) => {
+                syn::parse_quote!(::feotest::criteria::json::Comparison::NotEquals(#text))
+            }
+            Self::Contains(text) => {
+                syn::parse_quote!(::feotest::criteria::json::Comparison::Contains(#text))
+            }
+            Self::OneOf(items) => {
+                syn::parse_quote!(::feotest::criteria::json::Comparison::OneOf(&[#(#items),*]))
+            }
+            Self::Bound(_, _) | Self::Custom(_) | Self::Parses | Self::Judge { .. } => {
+                unreachable!()
+            }
+        }
+    }
     pub const fn label(&self) -> &'static str {
         match self {
             Self::Judge { .. } => "judge",
@@ -82,7 +112,7 @@ impl Op {
             Self::Parses => "parses",
             Self::Boolean(_) => "is",
             Self::Null => "is-null",
-            Self::Comparison(label, _) => label,
+            Self::Comparison(label, _) | Self::Bound(label, _) => label,
         }
     }
 }
@@ -100,51 +130,19 @@ fn default_view<'a>(source: &'a Value, views: &'a Views) -> Option<&'a str> {
     crate::semantics::default_view(source, sole_view)
 }
 
-fn check(
-    form: &Value,
-    origin: String,
-    input: Option<usize>,
-    views: &Views,
-    default: Option<&str>,
-    bindings: &[Binding<'_>],
-) -> Result<Check, Diagnostic> {
+fn literal_op(form: &Value, origin: &str, bindings: &[Binding<'_>]) -> Result<Op, Diagnostic> {
     let required_text = |k: &str| {
         form[k]
             .as_str()
             .map(str::to_owned)
             .ok_or_else(|| diagnostic(format!("{origin}.{k}: expected text")))
     };
-    for key in form
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(k, _)| k.as_str())
-    {
-        if !super::comparison::FORMS.contains(&key)
-            && !matches!(
-                key,
-                "contains"
-                    | "equals"
-                    | "not-equals"
-                    | "one-of"
-                    | "satisfies"
-                    | "parses"
-                    | "in"
-                    | "path"
-                    | "is"
-                    | "is-null"
-                    | "judge"
-                    | "rubric"
-                    | "optional"
-            )
-        {
-            return Err(diagnostic(format!("{origin}.{key}: lowering unavailable")));
-        }
-    }
     let op = if let Some(name) = form["judge"].as_str() {
         Op::Judge {
             name: name.to_owned(),
-            rubric: form["rubric"].as_str().map(str::to_owned),
+            rubric: form["rubric"]
+                .as_str()
+                .map(|s| Rubric::Literal(s.to_owned())),
         }
     } else if form.get("contains").is_some() {
         Op::Contains(required_text("contains")?)
@@ -172,6 +170,80 @@ fn check(
             "{origin}: unsupported deterministic form {form}"
         )));
     };
+    Ok(op)
+}
+
+fn bound_op(
+    form: &Value,
+    origin: &str,
+    bindings: &[Binding<'_>],
+    tables: &crate::operands::Tables,
+) -> Result<Op, Diagnostic> {
+    let Some(table) = tables.get(origin) else {
+        return literal_op(form, origin, bindings);
+    };
+    let key = &table.operator;
+    let values = &table.values;
+    if key == "rubric" {
+        return Ok(Op::Judge {
+            name: form["judge"].as_str().expect("validated judge").to_owned(),
+            rubric: Some(Rubric::Bound(
+                values
+                    .iter()
+                    .map(|v| v.as_str().expect("resolved rubric text").to_owned())
+                    .collect(),
+            )),
+        });
+    }
+    let mut concrete = form.clone();
+    let mut ops = Vec::with_capacity(values.len());
+    for value in values {
+        concrete[key] = value.clone();
+        ops.push(literal_op(&concrete, origin, bindings)?);
+    }
+    Ok(Op::Bound(
+        ops[0].label(),
+        ops.iter().map(Op::comparison).collect(),
+    ))
+}
+
+fn check(
+    form: &Value,
+    origin: String,
+    input: Option<usize>,
+    views: &Views,
+    default: Option<&str>,
+    bindings: &[Binding<'_>],
+    tables: &crate::operands::Tables,
+) -> Result<Check, Diagnostic> {
+    for key in form
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, _)| k.as_str())
+    {
+        if !super::comparison::FORMS.contains(&key)
+            && !matches!(
+                key,
+                "contains"
+                    | "equals"
+                    | "not-equals"
+                    | "one-of"
+                    | "satisfies"
+                    | "parses"
+                    | "in"
+                    | "path"
+                    | "is"
+                    | "is-null"
+                    | "judge"
+                    | "rubric"
+                    | "optional"
+            )
+        {
+            return Err(diagnostic(format!("{origin}.{key}: lowering unavailable")));
+        }
+    }
+    let op = bound_op(form, &origin, bindings, tables)?;
     let selector = form["path"].as_str();
     let wire = form["parses"]
         .as_str()
@@ -232,9 +304,9 @@ impl Criteria {
         }
         let mut rows = Vec::new();
         for (i, source) in contract.criteria.iter().enumerate() {
-            let mut row = Row::bind(i, source, &names, bindings)?;
+            let mut row = Row::bind(i, source, &names, bindings, &contract.operands)?;
             for (ordinal, input) in contract.inputs.iter().enumerate() {
-                if let syntax::Input::Expected { expected, .. } = input {
+                if let Some(expected) = &input.expected {
                     if contract.criteria.len() != 1 {
                         return Err(diagnostic("expected-requires-single-criterion"));
                     }
@@ -246,6 +318,7 @@ impl Criteria {
                             &names,
                             default_view(source, &names),
                             bindings,
+                            &contract.operands,
                         )?);
                     }
                 }
@@ -271,12 +344,24 @@ impl Criteria {
         })
     }
 }
+fn threshold_origin(source: &Value) -> Result<Option<syn::Ident>, Diagnostic> {
+    source["threshold-origin"]
+        .as_str()
+        .map(|o| match o {
+            "policy" => Ok(quote::format_ident!("Policy")),
+            "slo" => Ok(quote::format_ident!("Slo")),
+            "sla" => Ok(quote::format_ident!("Sla")),
+            _ => Err(diagnostic("invalid threshold-origin")),
+        })
+        .transpose()
+}
 impl Row {
     fn bind(
         index: usize,
         source: &Value,
         views: &Views,
         bindings: &[Binding<'_>],
+        tables: &crate::operands::Tables,
     ) -> Result<Self, Diagnostic> {
         let origin = format!("criteria/{index}");
         let target = if source["zero-failures"] == true {
@@ -332,6 +417,7 @@ impl Row {
                 views,
                 default_view(source, views),
                 bindings,
+                tables,
             )?);
         }
         for (j, form) in source["postconditions"]
@@ -347,6 +433,7 @@ impl Row {
                 views,
                 default_view(source, views),
                 bindings,
+                tables,
             )?);
         }
         let first = checks.first().ok_or_else(|| {
@@ -359,21 +446,12 @@ impl Row {
         if name.is_empty() {
             return Err(diagnostic("criterion name must be non-empty"));
         }
-        let threshold_origin = source["threshold-origin"]
-            .as_str()
-            .map(|o| match o {
-                "policy" => Ok(quote::format_ident!("Policy")),
-                "slo" => Ok(quote::format_ident!("Slo")),
-                "sla" => Ok(quote::format_ident!("Sla")),
-                _ => Err(diagnostic("invalid threshold-origin")),
-            })
-            .transpose()?;
         Ok(Self {
             name,
             target,
             confidence: source["confidence"].as_f64(),
             tolerate: source["tolerate"].as_f64(),
-            threshold_origin,
+            threshold_origin: threshold_origin(source)?,
             contract_ref: source["contract-ref"].as_str().map(str::to_owned),
             checks,
             slack,
@@ -403,6 +481,19 @@ impl Criteria {
         }
         Ok(())
     }
+    pub fn bound(&self) -> bool {
+        self.rows.iter().flat_map(|r| &r.checks).any(|c| {
+            matches!(
+                c.op,
+                Op::Bound(_, _)
+                    | Op::Judge {
+                        rubric: Some(Rubric::Bound(_)),
+                        ..
+                    }
+            )
+        })
+    }
+
     pub fn judged(&self) -> bool {
         !self.judges.is_empty()
     }
@@ -501,10 +592,31 @@ impl Check {
                     .map_or_else(|| syn::parse_quote!(None), |s| syn::parse_quote!(Some(#s)));
                 syn::parse_quote!(#judge.view(#view.clone(),::feotest::criteria::json::judge_subject(#path,#registered)))
             });
-            if let Some(text) = rubric {
-                part = syn::parse_quote!(#part.rubric(self.rubric(|_|Some(#text.to_owned()))));
+            match rubric {
+                Some(Rubric::Literal(text)) => {
+                    part = syn::parse_quote!(#part.rubric(self.rubric(|_|Some(#text.to_owned()))));
+                }
+                Some(Rubric::Bound(texts)) => {
+                    part = syn::parse_quote!(#part.rubric(self.rubric(|input|Some([#(#texts),*][input.ordinal].to_owned()))));
+                }
+                None => (),
             }
             return syn::parse_quote!(#chain.judged(#part.scoped(#policy)));
+        }
+        if let Op::Bound(_, operands) = &self.op {
+            let selector: syn::Expr = self
+                .selector
+                .as_ref()
+                .map_or_else(|| syn::parse_quote!(None), |p| syn::parse_quote!(Some(#p)));
+            let registered = self.registered;
+            let check: syn::Expr = syn::parse_quote!({
+                let predicates = [#(#operands),*].map(|operand| operand.on(#selector, #label, #registered));
+                self.per_input(move |input, value| predicates[input.ordinal](value))
+            });
+            return self.view.as_ref().map_or_else(
+                || syn::parse_quote!(#chain.satisfies_bound(#label, #policy, #check)),
+                |view| syn::parse_quote!(#chain.satisfies_bound_view(#label, #policy, #view.clone(), #check))
+            );
         }
         let predicate: syn::Expr = match &self.op {
             Op::Custom(path) => syn::parse_quote!(#path),
@@ -512,26 +624,7 @@ impl Check {
             op if self.selected_view
                 || matches!(op, Op::Comparison(_, _) | Op::Boolean(_) | Op::Null) =>
             {
-                let comparison: syn::Expr = match op {
-                    Op::Comparison(_, expr) => expr.clone(),
-                    Op::Boolean(value) => {
-                        syn::parse_quote!(::feotest::criteria::json::Comparison::Boolean(#value))
-                    }
-                    Op::Null => syn::parse_quote!(::feotest::criteria::json::Comparison::Null),
-                    Op::Equals(text) => {
-                        syn::parse_quote!(::feotest::criteria::json::Comparison::Equals(#text))
-                    }
-                    Op::NotEquals(text) => {
-                        syn::parse_quote!(::feotest::criteria::json::Comparison::NotEquals(#text))
-                    }
-                    Op::Contains(text) => {
-                        syn::parse_quote!(::feotest::criteria::json::Comparison::Contains(#text))
-                    }
-                    Op::OneOf(items) => {
-                        syn::parse_quote!(::feotest::criteria::json::Comparison::OneOf(&[#(#items),*]))
-                    }
-                    Op::Custom(_) | Op::Parses | Op::Judge { .. } => unreachable!(),
-                };
+                let comparison = op.comparison();
                 let selector: syn::Expr = self.selector.as_ref().map_or_else(
                     || syn::parse_quote!(None),
                     |path| syn::parse_quote!(Some(#path)),

@@ -1,0 +1,19 @@
+format: mavai-contract/1
+contract: museum-comparison
+service: catalogue
+criteria:
+- name: check
+  equals:
+    from-input: text
+  rubric:
+    from-input: text
+inputs:
+- input: question
+  values:
+    text: open
+    choices:
+    - open
+    - closed
+    regex: ^open
+    n: 10
+    flag: true

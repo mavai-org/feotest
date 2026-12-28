@@ -75,4 +75,20 @@ Enable `language-model-judge` on the matching feotest runtime. A text service an
 
 A criterion can name a judge directly. Inside a postcondition list a judge runs in declaration order and can select part of a response. Under an input's `expected` entry it runs only for that input and can receive a rubric. A calibration contract names the judge as its service and supplies exchanges with `input`, `response` and an optional `rubric`. Its ordinary criteria inspect the returned judgement.
 
+A criterion can obtain its comparison operand or judge rubric from the current input entry. For example:
+
+```yaml
+criteria:
+  - name: answered
+    judge: answered
+  - name: equivalent
+    judge: equivalent
+    rubric: {from-input: reference-answer}
+inputs:
+  - input: When does the gallery open?
+    values: {reference-answer: Opening time is 10 am.}
+```
+
+In this example the desk receives only the question. The equivalence judge receives the reference answer. Deterministic checks use the same syntax, for example `equals-set: {from-input: passage-ids}` on a selected JSON array. Each occurrence supplies its own values, even when two questions have identical text. Cargo checks every referenced value during the build and tracks files supplying rubric text. Legacy input-level `expected` retains its scoring and applicability and produces one deprecation warning per contract compilation.
+
 The [loopback consumer](tests/judges) compiles the shared declarations, starts mavai-mock-lm 0.1.0 and checks the requests received by the server. Run it with `cargo test --locked --manifest-path feotest-build/tests/judges/Cargo.toml` from the workspace root.

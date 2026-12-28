@@ -1,0 +1,11 @@
+format: mavai-contract/1
+contract: museum-comparison
+service: catalogue
+criteria:
+- name: correct
+  is-null:
+    from-input: target
+inputs:
+- input: question
+  values:
+    target: true

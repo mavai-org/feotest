@@ -173,8 +173,65 @@ def check_scoped_consumer(directory):
     run(copy, args, env=os.environ | {"FEOTEST_ORACLE": str(COMPILER / "oracle/corpus/valid")})
 
 
+
+def check_bound_consumer(directory):
+    """Compile the pinned repeat case in isolation, then change only its rubric."""
+    fixture = COMPILER / "tests/judges"
+    corpus = COMPILER / "oracle/corpus/valid"
+    consumer = directory / "bound"
+    consumer.mkdir()
+    (consumer / "src").mkdir()
+    manifest = (fixture / "Cargo.toml").read_text()
+    (consumer / "Cargo.toml").write_text(
+        manifest.replace('"../../.."', json.dumps(str(COMPILER.parent)))
+                .replace('"../.."', json.dumps(str(COMPILER)))
+    )
+    shutil.copyfile(fixture / "Cargo.lock", consumer / "Cargo.lock")
+    shutil.copyfile(corpus / "services-museum.yaml", consumer / "services.yaml")
+    shutil.copyfile(corpus / "contract-bound-repeat-file.yaml", consumer / "contract.yaml")
+    relative = Path("assets/rubrics/museum-opening.txt")
+    rubric = consumer / relative
+    rubric.parent.mkdir(parents=True)
+    shutil.copyfile(corpus / relative, rubric)
+    (consumer / "build.rs").write_text("""
+fn main() -> Result<(), String> {
+    feotest_build::compile_with_bindings("contract.yaml", "services.yaml", &[])
+}
+""")
+    (consumer / "src/main.rs").write_text("""
+mod declared { include!(concat!(env!("OUT_DIR"), "/feotest_contract.rs")); }
+fn main() {
+    assert_eq!(declared::inputs().len(), 2);
+    print!("{}", include_str!(concat!(env!("OUT_DIR"), "/feotest_contract.rs")));
+}
+""")
+    cargo = ["cargo", "run", "--locked", "--target-dir", str(directory / "target")]
+    def build(warnings):
+        result = subprocess.run(cargo, cwd=consumer, capture_output=True, text=True, check=False)
+        if result.returncode:
+            raise RuntimeError(result.stderr)
+        diagnostics = [line for line in result.stderr.splitlines() if "expected is deprecated" in line]
+        assert len(diagnostics) == warnings, diagnostics
+        if diagnostics:
+            assert "inputs[0].expected" in diagnostics[0]
+        return result.stdout
+
+    original = rubric.read_text()
+    assert json.dumps(original) in build(0)
+    replacement = "The museum opens at a different time."
+    rubric.write_text(replacement)
+    rebuilt = build(0)
+    assert json.dumps(replacement) in rebuilt and json.dumps(original) not in rebuilt
+    shutil.copyfile(corpus / "contract-legacy-passages.yaml", consumer / "contract.yaml")
+    build(1)
+    shutil.copyfile(corpus / "contract-bound-mixed-sparse.yaml", consumer / "contract.yaml")
+    build(1)
+    print("Passed clean bound consumer compilation, rubric-only rebuild and once-per-file legacy diagnostics.")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temporary:
         check(Path(temporary))
         check_scoped_consumer(Path(temporary))
+        check_bound_consumer(Path(temporary))
         print("Passed generated shared views, optional slack, input-scoped expectations, oracle comparisons, stock and registered projections, embedded media, positional bindings, run controls and predicate-signature checks.")

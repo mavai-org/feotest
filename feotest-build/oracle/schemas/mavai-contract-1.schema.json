@@ -178,6 +178,12 @@
         }
       ]
     },
+    "inputReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from-input"],
+      "properties": {"from-input": {"type": "string", "minLength": 1}}
+    },
     "criterion": {
       "type": "object",
       "additionalProperties": false,
@@ -222,28 +228,29 @@
           "minItems": 1,
           "items": {"$ref": "#/$defs/postconditionEntry"}
         },
-        "equals": {"type": "string"},
-        "one-of": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-        "contains": {"type": "string"},
-        "matches": {"type": "string"},
+        "equals": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/inputReference"}]},
+        "one-of": {"oneOf": [{"type": "array", "minItems": 1, "items": {"type": "string"}}, {"$ref": "#/$defs/inputReference"}]},
+        "contains": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/inputReference"}]},
+        "matches": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/inputReference"}]},
         "parses": {"type": "string", "minLength": 1},
         "satisfies": {"type": "string", "minLength": 1},
-        "eq": {"$ref": "#/$defs/numberOperand"},
-        "ne": {"$ref": "#/$defs/numberOperand"},
-        "not-equals": {"type": "string"},
-        "lt": {"$ref": "#/$defs/numberOperand"},
-        "le": {"$ref": "#/$defs/numberOperand"},
-        "gt": {"$ref": "#/$defs/numberOperand"},
-        "ge": {"$ref": "#/$defs/numberOperand"},
-        "equals-ci": {"type": "string"},
+        "eq": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "ne": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "not-equals": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/inputReference"}]},
+        "lt": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "le": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "gt": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "ge": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "equals-ci": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/inputReference"}]},
         "is-null": {
           "const": true,
           "$comment": "Part I, value comparison (2026-07-27): is-null takes the literal true as its only operand — the negation is not offered."
         },
-        "is": {
+        "is": {"oneOf": [{
           "type": "boolean",
           "$comment": "Part I, boolean comparison (2026-07-27): boolean identity — the operand is strictly a boolean; the subject must be JSON true/false itself, never its string or numeric projection."
-        },
+        }, {"$ref": "#/$defs/inputReference"}]},
+        "rubric": {"$ref": "#/$defs/inputReference"},
         "judge": {
           "type": "string",
           "minLength": 1,
@@ -275,6 +282,7 @@
         "$comment": "Part I, criteria section: tolerate: alongside threshold: is refused — a stipulated bar has no baseline claim to protect."
       },
       "dependentSchemas": {
+        "rubric": {"required": ["judge"]},
         "confidence": {
           "not": {"required": ["threshold"]},
           "$comment": "Part I, criteria section (clarified 2026-07-25): a per-criterion confidence: is the empirical criterion's alone — beside threshold: it is refused."
@@ -305,40 +313,41 @@
           "const": true,
           "$comment": "Part I, partial credit (2026-07-27): opts the check out of non-negotiability — relaxable within the criterion's optional-slack budget (absent slack, budget 0: the check must still pass). The only spelling is optional: true — required is the default, not a spelling; false fails this const, as mandated."
         },
-        "equals": {"type": "string"},
-        "one-of": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-        "contains": {"type": "string"},
-        "matches": {"type": "string"},
+        "equals": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/inputReference"}]},
+        "one-of": {"oneOf": [{"type": "array", "minItems": 1, "items": {"type": "string"}}, {"$ref": "#/$defs/inputReference"}]},
+        "contains": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/inputReference"}]},
+        "matches": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/inputReference"}]},
         "parses": {
           "type": "string",
           "minLength": 1,
           "$comment": "Part I, forms catalogue: parses: <view> — the named transformation succeeds on this response. That the view is declared is semantic, manifest-carried."
         },
         "satisfies": {"type": "string", "minLength": 1},
-        "eq": {"$ref": "#/$defs/numberOperand"},
-        "ne": {"$ref": "#/$defs/numberOperand"},
-        "not-equals": {"type": "string"},
-        "lt": {"$ref": "#/$defs/numberOperand"},
-        "le": {"$ref": "#/$defs/numberOperand"},
-        "gt": {"$ref": "#/$defs/numberOperand"},
-        "ge": {"$ref": "#/$defs/numberOperand"},
-        "equals-ci": {"type": "string"},
+        "eq": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "ne": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "not-equals": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/inputReference"}]},
+        "lt": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "le": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "gt": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "ge": {"oneOf": [{"$ref": "#/$defs/numberOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "equals-ci": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/inputReference"}]},
         "is-null": {
           "const": true,
           "$comment": "Part I, value comparison (2026-07-27): is-null takes the literal true as its only operand — the negation is not offered."
         },
-        "is": {
+        "is": {"oneOf": [{
           "type": "boolean",
           "$comment": "Part I, boolean comparison (2026-07-27): boolean identity — the operand is strictly a boolean; the subject must be JSON true/false itself, never its string or numeric projection."
-        },
-        "equals-set": {"$ref": "#/$defs/setOperand"},
-        "contains-set": {"$ref": "#/$defs/setOperand"},
-        "count-equals": {
+        }, {"$ref": "#/$defs/inputReference"}]},
+        "equals-set": {"oneOf": [{"$ref": "#/$defs/setOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "contains-set": {"oneOf": [{"$ref": "#/$defs/setOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "count-equals": {"oneOf": [{
           "type": "integer",
           "minimum": 0,
           "$comment": "Part I, value comparison (2026-07-27): the selection's cardinality — count-equals: 0 holds on an empty selection."
-        },
-        "set-of": {"$ref": "#/$defs/setOfOperand"},
+        }, {"$ref": "#/$defs/inputReference"}]},
+        "set-of": {"oneOf": [{"$ref": "#/$defs/setOfOperand"}, {"$ref": "#/$defs/inputReference"}]},
+        "rubric": {"$ref": "#/$defs/inputReference"},
         "judge": {
           "type": "string",
           "minLength": 1,
@@ -369,6 +378,7 @@
         {"required": ["judge"]}
       ],
       "dependentSchemas": {
+        "rubric": {"required": ["judge"]},
         "path": {
           "anyOf": [
             {"required": ["equals"]},
@@ -514,10 +524,12 @@
         {"$ref": "#/$defs/inputValue"},
         {
           "type": "object",
-          "required": ["input", "expected"],
+          "required": ["input"],
+          "anyOf": [{"required": ["values"]}, {"required": ["expected"]}],
           "additionalProperties": false,
           "properties": {
             "input": {"$ref": "#/$defs/inputValue"},
+            "values": {"type": "object", "propertyNames": {"minLength": 1}},
             "expected": {
               "oneOf": [
                 {"$ref": "#/$defs/expectedEntry"},
@@ -526,7 +538,7 @@
               "$comment": "Part I, input-specific postconditions: a single form (sugar) or a list of postcondition entries. Legal only with exactly one criteria entry — semantic, manifest-carried."
             }
           },
-          "$comment": "Part I, input-specific postconditions: an {input, expected} entry carrying input-specific expectations."
+          "$comment": "Part I, input-specific postconditions: an ordinary input with bound values, legacy expectations, or both."
         },
         {
           "type": "object",

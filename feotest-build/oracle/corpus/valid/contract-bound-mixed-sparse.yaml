@@ -1,0 +1,18 @@
+format: mavai-contract/1
+contract: museum-comparison
+service: catalogue
+criteria:
+- name: correct
+  contains:
+    from-input: target
+  optional-slack: 1
+inputs:
+- input: question
+  values:
+    target: hours
+  expected:
+    contains: open
+    optional: true
+- input: question
+  values:
+    target: tickets
