@@ -37,6 +37,12 @@ impl<O, V: 'static> SharedView<O, V> {
     }
 }
 
+pub(super) type BoundCheck<O> = Box<
+    dyn Fn(&O, &mut Reach<'_>) -> Result<(Outcome, Option<String>), ContractViolation>
+        + Send
+        + Sync,
+>;
+
 pub(super) type ViewCheck<O> =
     Box<dyn Fn(&O, &mut Reach<'_>) -> Result<Outcome, ContractViolation> + Send + Sync>;
 

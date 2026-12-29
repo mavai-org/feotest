@@ -16,6 +16,70 @@ impl CheckedContract {
         })
     }
 
+    fn covariate_methods(
+        &self,
+        service: &crate::bindings::Resolved,
+        numeric: Option<&str>,
+    ) -> proc_macro2::TokenStream {
+        let factor_names = service.factors.iter().map(|(k, _)| k).collect::<Vec<_>>();
+        let factor_values = service
+            .factors
+            .iter()
+            .map(|(k, v)| {
+                if numeric == Some(k.as_str()) {
+                    quote::quote!(self.value.to_string())
+                } else {
+                    quote::quote!(#v)
+                }
+            })
+            .collect::<Vec<_>>();
+        let calibrates = matches!(service.signature, super::inputs::Signature::Exchange);
+        let judge_key = format!("judge:{}", service.name);
+        let identity = calibrates.then(|| quote::quote!(.put(#judge_key,::feotest::judging::Judge::fingerprint(self.judge.as_ref()))));
+        let declaration = calibrates.then(||quote::quote!(CovariateDeclaration::new(#judge_key,CovariateCategory::Configuration),));
+        let computed_keys = service
+            .covariates
+            .iter()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>();
+        let computed_values = service.covariates.iter().map(|(_, path)| path);
+        let assessment = self
+            .assessment
+            .as_ref()
+            .map(|digest| quote::quote!(.put("mavai:assessment/1", #digest)));
+        let assessment_decl = self.assessment.as_ref().map(|_| {
+            quote::quote!(CovariateDeclaration::new(
+                "mavai:assessment/1",
+                CovariateCategory::Configuration
+            ),)
+        });
+        let kind = &service.kind;
+        let (factor_declarations, factor_profile, provenance) = if self.assessment.is_some() {
+            let record = quote::quote!(fn baseline_factors(&self) -> ::std::collections::BTreeMap<String,String> {
+                [("serviceType".to_owned(),#kind.to_owned()), #((#factor_names.to_owned(), #factor_values.to_string())),*].into()
+            });
+            (None, None, Some(record))
+        } else {
+            (
+                Some(
+                    quote::quote!(CovariateDeclaration::new("serviceType",CovariateCategory::Configuration), #(CovariateDeclaration::new(#factor_names,CovariateCategory::Configuration),)*),
+                ),
+                Some(
+                    quote::quote!(.put("serviceType", #kind) #(.put(#factor_names, #factor_values))*),
+                ),
+                None,
+            )
+        };
+        quote::quote! { #provenance
+                fn covariates(&self) -> ::std::vec::Vec<::feotest::service_contract::CovariateDeclaration> {
+                    use ::feotest::service_contract::{CovariateCategory, CovariateDeclaration};
+                    ::std::vec![#factor_declarations #assessment_decl #declaration #(CovariateDeclaration::new(#computed_keys,CovariateCategory::Configuration)),*]
+                }
+                fn resolve_covariates(&self) -> ::feotest::spec::CovariateProfile {
+                    ::feotest::spec::CovariateProfile::builder()#factor_profile #assessment #identity #(.put(#computed_keys,#computed_values()))* .build()
+                }
+        }
+    }
     pub(super) fn contract_rust(
         &self,
         service: &crate::bindings::Resolved,
@@ -39,7 +103,16 @@ impl CheckedContract {
             arguments: call_args,
             parameters,
             key,
+            ..
         } = inputs;
+        let input_excerpt = self.assessment.as_ref().map(|_|{
+            let excerpts=inputs.identities.iter().map(|v|{
+                let input=if matches!(service.signature,super::inputs::Signature::Exchange){&v[0]}else{v};
+                let text=input.as_str().map_or_else(||super::assessment::encode(input),str::to_owned);
+                super::assessment::bounded(&text)
+            });
+            quote::quote!(fn input_excerpt(&self,input:&#input_type)->Option<&str>{Some([#(#excerpts),*][input.ordinal])})
+        });
         let judged_input: Option<syn::ImplItemFn> = judged.then(|| {
             let text:syn::Expr= match (&service.signature, input_struct) {
                 (super::inputs::Signature::Text, None) => syn::parse_quote!(input.clone()),
@@ -55,36 +128,14 @@ impl CheckedContract {
                 }
             )
         });
-        let factor_names = service.factors.iter().map(|(k, _)| k).collect::<Vec<_>>();
-        let factor_values = service
-            .factors
-            .iter()
-            .map(|(k, v)| {
-                if numeric == Some(k.as_str()) {
-                    quote::quote!(self.value.to_string())
-                } else {
-                    quote::quote!(#v)
-                }
-            })
-            .collect::<Vec<_>>();
         let binding = ServiceBinding::emit(service, parameters, call_args, numeric.is_some());
         let ServiceBinding {
             structure,
             invoke,
             constructor,
         } = binding;
-        let calibrates = matches!(service.signature, super::inputs::Signature::Exchange);
-        let judge_key = format!("judge:{}", service.name);
-        let identity = calibrates.then(|| quote::quote!(.put(#judge_key,::feotest::judging::Judge::fingerprint(self.judge.as_ref()))));
-        let declaration = calibrates.then(||quote::quote!(CovariateDeclaration::new(#judge_key,CovariateCategory::Configuration),));
-        let computed_keys = service
-            .covariates
-            .iter()
-            .map(|(key, _)| key)
-            .collect::<Vec<_>>();
-        let computed_values = service.covariates.iter().map(|(_, path)| path);
+        let covariates = self.covariate_methods(service, numeric);
         let controls = &service.controls;
-        let kind = &service.kind;
         let service = &service.name;
         syn::parse_quote! {
             /// The service contract compiled from the two declarations.
@@ -99,6 +150,7 @@ impl CheckedContract {
 
             impl ::feotest::service_contract::ServiceContract for Contract {
                 type Input = #input_type;
+                #input_excerpt
                 #key
                 #judged_input
                 #confidence
@@ -109,13 +161,7 @@ impl CheckedContract {
 
                 fn id(&self) -> &'static str { #id }
                 fn service_name(&self) -> &'static str { #service }
-                fn covariates(&self) -> ::std::vec::Vec<::feotest::service_contract::CovariateDeclaration> {
-                    use ::feotest::service_contract::{CovariateCategory, CovariateDeclaration};
-                    ::std::vec![CovariateDeclaration::new("serviceType", CovariateCategory::Configuration), #declaration #(CovariateDeclaration::new(#factor_names, CovariateCategory::Configuration),)* #(CovariateDeclaration::new(#computed_keys,CovariateCategory::Configuration)),*]
-                }
-                fn resolve_covariates(&self) -> ::feotest::spec::CovariateProfile {
-                    ::feotest::spec::CovariateProfile::builder().put("serviceType", #kind) #identity #(.put(#factor_names, #factor_values))* #(.put(#computed_keys,#computed_values()))* .build()
-                }
+                #covariates
                 fn invoke(&self, input: &#input_type, cost: &mut ::feotest::controls::Cost)
                     -> ::std::result::Result<::std::string::String, ::feotest::model::InvokeError> {
                     #invoke

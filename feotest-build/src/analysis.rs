@@ -1,4 +1,5 @@
 //! Static semantics of deterministic declarations. Only this pass constructs checked IR.
+mod assessment;
 mod comparison;
 pub mod controls;
 mod criteria;
@@ -15,6 +16,7 @@ use super::syntax::{Contract, Services};
 
 pub struct CheckedContract {
     id: String,
+    assessment: Option<String>,
     inputs: inputs::Corpus,
     smoke: bool,
     confidence: Option<f64>,
@@ -71,6 +73,7 @@ pub fn check(
     let indexed = declaration.inputs.iter().any(|i| i.expected.is_some()) || criteria.bound();
     let experiments = experiments::Plan::bind(&definitions, &declaration.service, bindings)?;
     let service = resolve_service(definitions, &declaration.service, bindings)?;
+    let checks = assessment::checks(&declaration, &criteria);
     let inputs = inputs::Corpus::bind(
         declaration.inputs,
         &service.signature,
@@ -78,7 +81,9 @@ pub fn check(
         criteria.judged(),
     )
     .map_err(Diagnostic::Contract)?;
+    let assessment = checks.map(|checks| assessment::digest(&inputs.identities, checks));
     Ok(CheckedContract {
+        assessment,
         confidence: declaration.confidence,
         latency: declaration
             .latency

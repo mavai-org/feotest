@@ -180,7 +180,7 @@ where
             let mut projections = Vec::new();
             let mut sample_idx: u32 = 0;
 
-            let execution = ExecutionEngine::run_with_limits(
+            let mut execution = ExecutionEngine::run_with_limits(
                 &exec_config,
                 self.inputs,
                 &recorder,
@@ -201,6 +201,7 @@ where
             .unwrap_or_else(|abort| {
                 panic!("\n\n{}\n", abort.describe("explore experiment"));
             });
+            execution.inputs = crate::spec::common::inputs(&service_contract, self.inputs);
 
             results.push(ConfigResult {
                 name,
@@ -442,6 +443,7 @@ impl ExploreResult {
             let agg = config.execution().aggregate();
 
             let spec = ExplorationSpec {
+                inputs: vec![],
                 schema_version: "mavai-explore-1".to_owned(),
                 service_contract_id: self.service_contract_id.clone(),
                 generated_at: timestamp.clone(),

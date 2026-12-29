@@ -102,6 +102,20 @@ impl CovariateProfile {
         Self { entries }
     }
 
+    pub(crate) fn matches_assessment(
+        &self,
+        stored: &std::collections::BTreeMap<String, String>,
+    ) -> bool {
+        let bound =
+            self.get(super::ASSESSMENT_KEY).is_some() || stored.contains_key(super::ASSESSMENT_KEY);
+        !bound
+            || (self.entries.len() == stored.len()
+                && self
+                    .entries
+                    .iter()
+                    .all(|(name, value)| stored.get(name) == Some(value)))
+    }
+
     /// Returns the value for a covariate key, if present.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&str> {

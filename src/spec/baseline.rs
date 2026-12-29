@@ -33,6 +33,7 @@ pub struct BaselineSpec {
     pub service_name: String,
     /// Stable fingerprint of the measured corpus.
     pub inputs_identity: String,
+    pub inputs: Vec<super::common::InputExcerpt>,
     /// Per-criterion check standings, first failure attribution and undecided cause counts.
     pub(crate) evidence: BTreeMap<String, BTreeMap<String, serde_yaml::Value>>,
     /// Criteria whose target is observational.
@@ -418,6 +419,7 @@ impl BaselineSpec {
             confidence_level: crate::statistics::defaults::DEFAULT_CONFIDENCE,
             service_name: service_contract_id.clone(),
             inputs_identity: String::new(),
+            inputs: vec![],
             observational: std::collections::BTreeSet::new(),
             evidence: BTreeMap::new(),
             schema_version: Self::SCHEMA_VERSION.to_string(),
@@ -442,18 +444,7 @@ impl BaselineSpec {
     ///
     /// Returns an error if serialization fails.
     pub fn to_yaml(&self) -> Result<String, serde_yaml::Error> {
-        let yaml = serde_yaml::to_string(self)?;
-        // YAML 1.1 consumers otherwise decode ISO dates as native timestamps.
-        let timestamp = format!("generatedAt: {}", self.generated_at);
-        Ok(yaml.replacen(
-            &format!("\n{timestamp}\n"),
-            &format!(
-                "\ngeneratedAt: {}\n",
-                serde_json::to_string(&self.generated_at)
-                    .map_err(<serde_yaml::Error as serde::ser::Error>::custom)?
-            ),
-            1,
-        ))
+        super::common::timestamped_yaml(self, &self.generated_at)
     }
 
     /// Serialises an independently verifiable baseline for a file or stream.

@@ -14,6 +14,28 @@ use crate::statistics::{defaults, proportion};
 /// the day as a fixed 86400-second interval).
 const SECONDS_PER_DAY: u64 = 86_400;
 
+/// Informational account of an occurrence in the run's input list.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputExcerpt {
+    pub input_index: usize,
+    pub input_excerpt: String,
+}
+pub(crate) fn inputs<C: crate::service_contract::ServiceContract>(
+    contract: &C,
+    inputs: &[C::Input],
+) -> Vec<InputExcerpt> {
+    inputs
+        .iter()
+        .enumerate()
+        .filter_map(|(input_index, input)| {
+            Some(InputExcerpt {
+                input_index,
+                input_excerpt: contract.input_excerpt(input)?.to_owned(),
+            })
+        })
+        .collect()
+}
 /// Round to 4 decimal places for spec output.
 #[must_use]
 pub fn round4(v: f64) -> f64 {
@@ -188,6 +210,25 @@ pub struct FailureDistributionEntry {
     pub count: u32,
 }
 
+pub(crate) fn indexed_distribution(
+    execution: &crate::experiment::ContractExecutionResult,
+) -> Option<Vec<FailureDistributionEntry>> {
+    if execution.inputs.is_empty() {
+        return build_failure_distribution(execution.aggregate());
+    }
+    let entries: Vec<_> = execution
+        .indexed_failures
+        .iter()
+        .map(|((index, condition), count)| FailureDistributionEntry {
+            condition: condition.clone(),
+            input_index: Some(*index),
+            input_excerpt: None,
+            count: *count,
+        })
+        .collect();
+    (!entries.is_empty()).then_some(entries)
+}
+
 /// Builds the failure distribution sequence from a sample aggregate.
 ///
 /// Each failed trial was attributed to its first failing condition when the
@@ -317,6 +358,24 @@ pub fn wilson_interval(successes: u32, total: u32) -> (f64, f64) {
 #[must_use]
 pub fn standard_error(successes: u32, total: u32) -> f64 {
     proportion::standard_error(successes, total)
+}
+
+pub(super) fn timestamped_yaml(
+    document: &impl Serialize,
+    generated_at: &str,
+) -> Result<String, serde_yaml::Error> {
+    let yaml = serde_yaml::to_string(document)?;
+    // YAML 1.1 consumers otherwise decode ISO dates as native timestamps.
+    let timestamp = format!("generatedAt: {generated_at}");
+    Ok(yaml.replacen(
+        &format!("\n{timestamp}\n"),
+        &format!(
+            "\ngeneratedAt: {}\n",
+            serde_json::to_string(generated_at)
+                .map_err(<serde_yaml::Error as serde::ser::Error>::custom)?
+        ),
+        1,
+    ))
 }
 
 #[cfg(test)]

@@ -45,6 +45,10 @@ pub(super) fn evaluate(op: &Comparison, nodes: &[&Value], label: &str) -> Outcom
         Comparison::ContainsSet(expected) => {
             expected.iter().all(|e| nodes.iter().any(|x| equal(e, x)))
         }
+        Comparison::DistinctSet(expected) => {
+            expected.iter().all(|e| nodes.iter().any(|x| equal(e, x)))
+                && nodes.iter().all(|x| expected.iter().any(|e| equal(e, x)))
+        }
         Comparison::EqualsSet(expected) => {
             let mut remaining = nodes.to_vec();
             expected.len() == nodes.len()

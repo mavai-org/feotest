@@ -334,7 +334,15 @@ fn bind_baseline<C: ServiceContract>(
     baseline: BaselineContext,
     judges: &JudgeIdentity,
 ) -> BaselineContext {
-    if let Some(spec) = baseline.pre_resolved_spec.as_ref() {
+    let covariate_context = judges.extend(baseline.covariate_context);
+    let profile = covariate_context.as_ref().map_or_else(
+        || contract.resolve_covariates(),
+        |ctx| ctx.profile().clone(),
+    );
+    let pre_resolved_spec = baseline
+        .pre_resolved_spec
+        .filter(|spec| profile.matches_assessment(&spec.covariates));
+    if let Some(spec) = pre_resolved_spec.as_ref() {
         let identity = crate::spec::identity::corpus(contract, inputs)
             .expect("stored baseline needs a stable input key");
         assert!(
@@ -348,10 +356,12 @@ fn bind_baseline<C: ServiceContract>(
         spec_resolver: baseline.spec_resolver.map(|resolver| {
             let identity = crate::spec::identity::corpus(contract, inputs)
                 .expect("persisted baselines require baseline_input_key for structured inputs");
-            resolver.for_binding(contract.service_name(), identity)
+            resolver
+                .for_binding(contract.service_name(), identity)
+                .for_profile(&profile)
         }),
-        covariate_context: judges.extend(baseline.covariate_context),
-        ..baseline
+        covariate_context,
+        pre_resolved_spec,
     }
 }
 

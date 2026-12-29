@@ -18,7 +18,7 @@ use crate::judging::Judge;
 use crate::model::Outcome;
 
 type ErasedRubric = dyn Fn(&dyn Any) -> Option<String> + Send + Sync;
-type ErasedInputCheck<T> = dyn Fn(&dyn Any, &T) -> Outcome + Send + Sync;
+type ErasedInputCheck<T> = dyn Fn(&dyn Any, &T) -> (Outcome, Option<String>) + Send + Sync;
 #[derive(Debug)]
 pub(super) enum SubjectFailure {
     Transform(crate::model::ContractViolation),
@@ -72,6 +72,13 @@ impl<T: 'static> InputCheck<T> {
     pub(crate) fn of<I: 'static>(
         check: impl Fn(&I, &T) -> Outcome + Send + Sync + 'static,
     ) -> Self {
+        Self::observing(move |input, value| (check(input, value), None))
+    }
+
+    /// Create a check supplying the bounded excerpt of its obtained selection.
+    pub fn observing<I: 'static>(
+        check: impl Fn(&I, &T) -> (Outcome, Option<String>) + Send + Sync + 'static,
+    ) -> Self {
         Self {
             input_type: type_name::<I>(),
             check: Arc::new(move |input: &dyn Any, value: &T| {
@@ -83,6 +90,9 @@ impl<T: 'static> InputCheck<T> {
 
 impl<T> InputCheck<T> {
     pub(crate) fn check(&self, input: &dyn Any, value: &T) -> Outcome {
+        self.observed(input, value).0
+    }
+    pub(super) fn observed(&self, input: &dyn Any, value: &T) -> (Outcome, Option<String>) {
         (self.check)(input, value)
     }
 }

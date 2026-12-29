@@ -282,7 +282,7 @@ impl<O: 'static, S> CriterionBuild<O, S> {
             name: name.into(),
             policy,
             check: Box::new(move |output, reach| {
-                Ok(predicate.check(
+                Ok(predicate.observed(
                     reach.input.expect("bound check requires sample input"),
                     output,
                 ))
@@ -307,7 +307,7 @@ impl<O: 'static, S> CriterionBuild<O, S> {
             policy,
             check: Box::new(move |output, reach| {
                 let value = view.value(output, &mut reach.views)?;
-                Ok(predicate.check(
+                Ok(predicate.observed(
                     reach.input.expect("bound check requires sample input"),
                     &value,
                 ))

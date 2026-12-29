@@ -106,7 +106,10 @@ pub fn resolve_baseline(
     {
         return Ok(spec);
     }
-    if let Some(spec) = embedded.lookup(query) {
+    if let Some(spec) = embedded
+        .lookup(query)
+        .filter(|s| query.covariate_profile.matches_assessment(&s.covariates))
+    {
         return Ok(spec);
     }
     Err(BaselineResolutionError::EmbeddedDefaultMissing {
@@ -123,7 +126,7 @@ fn lookup_on_disk(
     dir: &Path,
     query: &BaselineQuery<'_>,
 ) -> Result<Option<BaselineSpec>, BaselineResolutionError> {
-    let resolver = SpecResolver::with_dir(dir);
+    let resolver = SpecResolver::with_dir(dir).for_profile(query.covariate_profile);
     match resolver.resolve(query.service_contract_id) {
         Ok(spec) => Ok(Some(spec)),
         Err(SpecResolveError::NotFound { .. }) => Ok(None),

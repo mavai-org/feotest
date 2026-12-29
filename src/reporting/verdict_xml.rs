@@ -614,7 +614,34 @@ fn write_standings(w: &mut String, record: &VerdictRecord) {
             if counts.judge_undelivered > 0 {
                 write!(w, " judge-undelivered=\"{}\"", counts.judge_undelivered).unwrap();
             }
-            w.push_str("/>\n");
+            for (key, value) in [
+                ("form", &row.form),
+                ("path", &row.path),
+                ("expected", &row.expected),
+            ] {
+                if let Some(value) = value {
+                    write!(w, " {key}=\"{}\"", escape_attr(value)).unwrap();
+                }
+            }
+            if row.elided > 0 {
+                write!(w, " elided=\"{}\"", row.elided).unwrap();
+            }
+            if row.observed.is_empty() {
+                w.push_str("/>\n");
+            } else {
+                w.push_str(">\n");
+                for item in &row.observed {
+                    writeln!(
+                        w,
+                        "        <observed excerpt=\"{}\" count=\"{}\" held=\"{}\"/>",
+                        escape_attr(&item.excerpt),
+                        item.count,
+                        item.held
+                    )
+                    .unwrap();
+                }
+                w.push_str("      </row>\n");
+            }
         }
         w.push_str("    </criterion>\n");
     }

@@ -94,6 +94,10 @@ pub(super) struct Identity {
     pub origin: Option<String>,
     pub optional: bool,
     pub input_origin: bool,
+    pub form: Option<String>,
+    pub path: Option<String>,
+    pub expected: Option<String>,
+    pub observed: Option<String>,
 }
 
 impl From<String> for Identity {
@@ -105,6 +109,8 @@ impl From<String> for Identity {
     }
 }
 
+type Operand = Arc<dyn Fn(&dyn Any) -> String + Send + Sync>;
+
 type Applies = Arc<dyn Fn(&dyn Any) -> bool + Send + Sync>;
 
 /// Describes one check's declaration and which inputs carry it.
@@ -114,9 +120,31 @@ pub struct CheckPolicy {
     pub(super) optional: bool,
     input_origin: bool,
     predicate: Option<Applies>,
+    description: Option<(String, String, Option<String>)>,
+    expected: Option<Operand>,
 }
 
 impl CheckPolicy {
+    /// Attach a stable declaration identity and its selector to standings.
+    #[must_use]
+    pub fn described(mut self, id: &str, form: &str, path: Option<&str>) -> Self {
+        self.description = Some((id.into(), form.into(), path.map(str::to_owned)));
+        self
+    }
+    /// Describe the resolved operand for the current declared input occurrence.
+    ///
+    /// # Panics
+    /// Evaluation panics if the input belongs to a different Rust type.
+    #[must_use]
+    pub fn with_expected<I: 'static>(
+        mut self,
+        expected: impl Fn(&I) -> &'static str + Send + Sync + 'static,
+    ) -> Self {
+        self.expected = Some(Arc::new(move |input| {
+            expected(input.downcast_ref::<I>().expect("declared input type")).to_owned()
+        }));
+        self
+    }
     /// Identify the declaration even where another check has the same display name.
     #[must_use]
     pub fn from_origin(origin: impl Into<String>) -> Self {
@@ -166,8 +194,15 @@ impl CheckPolicy {
         self.predicate.is_some()
     }
     pub(super) fn identity(&self, name: String) -> Identity {
+        self.sample_identity(name, None)
+    }
+    pub(super) fn sample_identity(&self, name: String, input: Option<&dyn Any>) -> Identity {
         Identity {
-            name,
+            name: self.description.as_ref().map_or(name, |d| d.0.clone()),
+            form: self.description.as_ref().map(|d| d.1.clone()),
+            path: self.description.as_ref().and_then(|d| d.2.clone()),
+            expected: self.expected.as_ref().zip(input).map(|(f, i)| f(i)),
+            observed: None,
             origin: self.origin.clone(),
             optional: self.optional,
             input_origin: self.input_origin,

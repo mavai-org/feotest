@@ -24,9 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::experiment::{IterationObservation, IterationRecord, Objective, OptimizeResult};
 use crate::spec::baseline::{CostBlock, ExecutionBlock};
-use crate::spec::common::{
-    build_cost_block, build_execution_block, build_failure_distribution, now_iso8601, round4,
-};
+use crate::spec::common::{build_cost_block, build_execution_block, now_iso8601, round4};
 use crate::spec::explore::{
     ExplorationLatencyBlock, ExplorationStatisticsBlock, build_criteria_blocks, build_latency_block,
 };
@@ -75,7 +73,7 @@ impl IterationBlock {
                 observed: round4(summary.observed_pass_rate()),
                 successes: summary.successes(),
                 failures: summary.failures(),
-                failure_distribution: build_failure_distribution(execution.aggregate()),
+                failure_distribution: super::common::indexed_distribution(execution),
                 criteria: build_criteria_blocks(execution),
             },
             latency: build_latency_block(observation.projections(), summary.samples_executed()),
@@ -134,6 +132,8 @@ pub struct ConvergenceBlock {
 #[serde(rename_all = "camelCase")]
 // mavai-ref: JVI-FJK9SN9 — do not remove (resolves in mavai-orchestrator)
 pub struct OptimizationSpec {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<super::common::InputExcerpt>,
     /// Schema version identifier: `mavai-optimize-1`.
     pub schema_version: String,
     /// The service contract identifier.
@@ -190,6 +190,7 @@ impl OptimizationSpec {
         let best = &iterations[best_iteration as usize];
 
         Self {
+            inputs: result.observations()[0].execution().inputs.clone(),
             schema_version: OPTIMIZATION_SCHEMA_VERSION.to_owned(),
             service_contract_id: result.service_contract_id().to_owned(),
             experiment_id: result
@@ -217,7 +218,7 @@ impl OptimizationSpec {
     ///
     /// Returns an error if YAML serialisation fails.
     pub fn to_yaml(&self) -> Result<String, serde_yaml::Error> {
-        serde_yaml::to_string(self)
+        super::common::timestamped_yaml(self, &self.generated_at)
     }
 
     /// Parses a spec from YAML.
@@ -373,6 +374,7 @@ mod tests {
         ];
         let best_factors = iterations[1].factors.clone();
         OptimizationSpec {
+            inputs: vec![],
             schema_version: OPTIMIZATION_SCHEMA_VERSION.to_owned(),
             service_contract_id: "shopping-basket".to_owned(),
             experiment_id: "prompt-tune-v1".to_owned(),

@@ -5,7 +5,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 // The shared baseline format uses the default JSON comma and colon spacing.
-fn encode(v: &Value) -> String {
+pub fn encode(v: &Value) -> String {
     match v {
         Value::Array(xs) => format!("[{}]", xs.iter().map(encode).collect::<Vec<_>>().join(", ")),
         Value::Object(fields) => format!(

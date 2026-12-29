@@ -1,0 +1,13 @@
+format: mavai-contract/1
+contract: mixed-bound-assessment
+service: catalogue
+criteria:
+  - name: hours
+    threshold: 0.8
+    contains: {from-input: reference}
+  - name: measured
+    tolerate: 0.8
+    contains: hours
+inputs:
+  - input: When does the gallery open?
+    values: {reference: hours}

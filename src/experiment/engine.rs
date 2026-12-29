@@ -258,6 +258,8 @@ pub fn judge_limits<O: 'static>(criteria: &Criteria<O>) -> Vec<JudgeLimit> {
 /// alongside the composite aggregate and the run summary.
 #[derive(Debug)]
 pub struct ContractExecutionResult {
+    pub(crate) inputs: Vec<crate::spec::common::InputExcerpt>,
+    pub(crate) indexed_failures: BTreeMap<(u32, String), u32>,
     aggregate: SampleAggregate,
     criteria_counts: CriteriaCounts,
     summary: ExecutionSummary,
@@ -472,6 +474,7 @@ fn unusable_judge(defect: &JudgeDefect) -> CriterionSampleResult {
 /// What a run has counted so far.
 #[derive(Default)]
 struct RunProgress {
+    indexed_failures: BTreeMap<(u32, String), u32>,
     judge_started: BTreeMap<String, Instant>,
     aggregate: SampleAggregate,
     criteria_counts: CriteriaCounts,
@@ -517,6 +520,19 @@ impl RunProgress {
         }
         self.criteria_counts
             .record_sample(&evaluation.results, position);
+        if let Some(failure) = evaluation
+            .results
+            .iter()
+            .find_map(CriterionSampleResult::reason)
+        {
+            *self
+                .indexed_failures
+                .entry((
+                    position.input_index,
+                    crate::spec::keys::bounded_identity(failure.check()),
+                ))
+                .or_default() += 1;
+        }
         record_contract_sample(&mut self.aggregate, evaluation, examples);
     }
 
@@ -550,6 +566,8 @@ impl RunProgress {
         let mut ledger = self.service_tokens;
         ledger.absorb(&self.judge_tokens);
         ContractExecutionResult {
+            inputs: vec![],
+            indexed_failures: self.indexed_failures,
             aggregate: self.aggregate,
             criteria_counts: self.criteria_counts,
             summary,

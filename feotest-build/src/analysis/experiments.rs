@@ -131,6 +131,15 @@ pub(super) fn resolve(
             r
         }
     };
+    if r.factors
+        .iter()
+        .any(|(name, _)| name == "mavai:assessment/1")
+        || r.covariates
+            .iter()
+            .any(|(name, _)| name == "mavai:assessment/1")
+    {
+        return Err(bad("mavai:assessment/1 is a reserved covariate"));
+    }
     let pacing = cfg
         .get("pacing")
         .cloned()

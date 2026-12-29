@@ -19,6 +19,8 @@ pub struct Record {
     generated_at: String,
     confidence_level: f64,
     inputs_identity: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inputs: Vec<super::common::InputExcerpt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     footprint: Option<String>,
     covariate_profile: BTreeMap<String, String>,
@@ -186,6 +188,7 @@ impl From<BaselineSpec> for Record {
             service_name: spec.service_name,
             generated_at: spec.generated_at,
             inputs_identity: spec.inputs_identity,
+            inputs: spec.inputs,
             confidence_level: spec.confidence_level,
             footprint: spec.footprint,
             covariate_profile: spec.covariates,
@@ -293,6 +296,7 @@ impl TryFrom<Record> for BaselineSpec {
             service_contract_id: record.service_contract_id,
             service_name: record.service_name,
             inputs_identity: record.inputs_identity,
+            inputs: record.inputs,
             observational,
             evidence,
             generated_at: record.generated_at,

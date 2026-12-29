@@ -17,6 +17,7 @@ pub(super) struct Row {
     threshold_origin: Option<syn::Ident>,
     contract_ref: Option<String>,
     pub checks: Vec<Check>,
+    described: bool,
     pub slack: Option<Slack>,
 }
 pub(super) enum Target {
@@ -30,11 +31,13 @@ pub(super) enum Slack {
 }
 pub(super) struct Check {
     pub op: Op,
+    pub descriptor: super::assessment::Descriptor,
     judge_id: Option<syn::Ident>,
     pub origin: String,
     pub input: Option<usize>,
     pub optional: bool,
     pub view: Option<syn::Ident>,
+    expected: Option<Vec<String>>,
     selected_view: bool,
     registered: bool,
     selector: Option<String>,
@@ -130,7 +133,12 @@ fn default_view<'a>(source: &'a Value, views: &'a Views) -> Option<&'a str> {
     crate::semantics::default_view(source, sole_view)
 }
 
-fn literal_op(form: &Value, origin: &str, bindings: &[Binding<'_>]) -> Result<Op, Diagnostic> {
+fn resolved_op(
+    form: &Value,
+    origin: &str,
+    bindings: &[Binding<'_>],
+    bound: bool,
+) -> Result<Op, Diagnostic> {
     let required_text = |k: &str| {
         form[k]
             .as_str()
@@ -155,7 +163,7 @@ fn literal_op(form: &Value, origin: &str, bindings: &[Binding<'_>]) -> Result<Op
             serde_json::from_value(form["one-of"].clone())
                 .map_err(|_| diagnostic(format!("{origin}.one-of: expected text alternatives")))?,
         )
-    } else if let Some((label, expr)) = super::comparison::bind(form).map_err(diagnostic)? {
+    } else if let Some((label, expr)) = super::comparison::bind(form, bound).map_err(diagnostic)? {
         Op::Comparison(label, expr)
     } else if let Some(expected) = form["is"].as_bool() {
         Op::Boolean(expected)
@@ -180,7 +188,7 @@ fn bound_op(
     tables: &crate::operands::Tables,
 ) -> Result<Op, Diagnostic> {
     let Some(table) = tables.get(origin) else {
-        return literal_op(form, origin, bindings);
+        return resolved_op(form, origin, bindings, false);
     };
     let key = &table.operator;
     let values = &table.values;
@@ -199,7 +207,7 @@ fn bound_op(
     let mut ops = Vec::with_capacity(values.len());
     for value in values {
         concrete[key] = value.clone();
-        ops.push(literal_op(&concrete, origin, bindings)?);
+        ops.push(resolved_op(&concrete, origin, bindings, true)?);
     }
     Ok(Op::Bound(
         ops[0].label(),
@@ -266,7 +274,18 @@ fn check(
         )));
     }
     Ok(Check {
+        descriptor: super::assessment::Descriptor::new(form, op.label(), default),
         op,
+        expected: tables
+            .get(&origin)
+            .filter(|table| table.operator != "rubric")
+            .map(|table| {
+                table
+                    .values
+                    .iter()
+                    .map(|v| super::assessment::bounded(&super::assessment::encode(v)))
+                    .collect()
+            }),
         judge_id: None,
         origin,
         input,
@@ -454,6 +473,7 @@ impl Row {
             threshold_origin: threshold_origin(source)?,
             contract_ref: source["contract-ref"].as_str().map(str::to_owned),
             checks,
+            described: !tables.is_empty(),
             slack,
         })
     }
@@ -549,8 +569,12 @@ impl Row {
             };
             chain = syn::parse_quote!(#chain.optional_slack(#value));
         }
-        for check in &self.checks {
-            chain = check.rust(&chain, self.checks.len() > 1 || self.slack.is_some());
+        for (ordinal, check) in self.checks.iter().enumerate() {
+            chain = check.rust(
+                &chain,
+                self.checks.len() > 1 || self.slack.is_some() || self.described,
+                self.described.then_some(ordinal),
+            );
         }
         let origin = self
             .threshold_origin
@@ -567,7 +591,7 @@ impl Row {
     }
 }
 impl Check {
-    fn rust(&self, chain: &syn::Expr, scoped: bool) -> syn::Expr {
+    fn policy(&self, ordinal: Option<usize>) -> syn::Expr {
         let label = self.op.label();
         let origin = &self.origin;
         let mut policy: syn::Expr = if self.input.is_some() {
@@ -575,12 +599,35 @@ impl Check {
         } else {
             syn::parse_quote!(::feotest::criteria::CheckPolicy::from_origin(#origin))
         };
+        if let Some(ordinal) = ordinal {
+            let id = if self.input.is_some() {
+                format!(
+                    "expected[{}].{label}",
+                    self.origin.rsplit('/').next().expect("legacy index")
+                )
+            } else {
+                format!("postconditions[{ordinal}].{label}")
+            };
+            let path = self
+                .selector
+                .as_ref()
+                .map_or_else(|| quote::quote!(None), |p| quote::quote!(Some(#p)));
+            policy = syn::parse_quote!(#policy.described(#id,#label,#path));
+            if let Some(expected) = &self.expected {
+                policy = syn::parse_quote!(#policy.with_expected(|input:&Input| [#(#expected),*][input.ordinal]));
+            }
+        }
         if self.optional {
             policy = syn::parse_quote!(#policy.optional());
         }
         if let Some(i) = self.input {
             policy = syn::parse_quote!(#policy.when(|input:&Input|input.ordinal==#i));
         }
+        policy
+    }
+    fn rust(&self, chain: &syn::Expr, scoped: bool, ordinal: Option<usize>) -> syn::Expr {
+        let policy = self.policy(ordinal);
+        let label = self.op.label();
         if let Op::Judge { rubric, .. } = &self.op {
             let id = self.judge_id.as_ref().expect("resolved judge");
             let judge: syn::Expr = syn::parse_quote!(::feotest::criteria::Judging::by(#id.clone()));
@@ -610,8 +657,8 @@ impl Check {
                 .map_or_else(|| syn::parse_quote!(None), |p| syn::parse_quote!(Some(#p)));
             let registered = self.registered;
             let check: syn::Expr = syn::parse_quote!({
-                let predicates = [#(#operands),*].map(|operand| operand.on(#selector, #label, #registered));
-                self.per_input(move |input, value| predicates[input.ordinal](value))
+                let predicates = [#(#operands),*].map(|operand| operand.observing(#selector, #label, #registered));
+                ::feotest::criteria::InputCheck::observing(move |input:&Input, value| predicates[input.ordinal](value))
             });
             return self.view.as_ref().map_or_else(
                 || syn::parse_quote!(#chain.satisfies_bound(#label, #policy, #check)),

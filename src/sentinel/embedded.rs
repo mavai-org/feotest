@@ -37,14 +37,13 @@ pub struct DefaultEmbeddedRegistry;
 
 impl EmbeddedBaselineLookup for DefaultEmbeddedRegistry {
     fn lookup(&self, query: &BaselineQuery<'_>) -> Option<BaselineSpec> {
-        // The sentinel binary keys embedded defaults by (spec, method) only — covariate-
-        // aware embedded lookup is follow-up work. The runtime accepts the
-        // first matching entry whose YAML parses cleanly; malformed
-        // embedded YAML is a build-time bug and panics the caller via the
-        // `from_yaml` fingerprint check.
+        // Unbound sentinels retain their historical name-based fallback.
         for entry in registered_embedded_baselines() {
             if entry.spec_name == query.spec_name && entry.method_name == query.method_name {
-                return BaselineSpec::from_yaml(entry.yaml).ok();
+                let spec = BaselineSpec::from_yaml(entry.yaml).ok()?;
+                if query.covariate_profile.matches_assessment(&spec.covariates) {
+                    return Some(spec);
+                }
             }
         }
         None

@@ -1,0 +1,15 @@
+format: mavai-contract/1
+contract: retrieval-multiplicity
+service: catalogue
+transforms: {ids: json}
+criteria:
+  - name: expected-passages
+    threshold: 0.8
+    postconditions:
+      - {in: ids, path: "$.bound[*]", equals-set: {from-input: members}}
+      - {in: ids, path: "$.literal[*]", equals-set: ["hours", "hours"]}
+      - {in: ids, path: "$.contains[*]", contains-set: ["hours", "hours"]}
+inputs:
+  - input: Which passages?
+    values: {members: [1, true, "1", 1]}
+    expected: {in: ids, path: "$.legacy[*]", equals-set: ["hours"]}

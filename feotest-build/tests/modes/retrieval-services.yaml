@@ -1,0 +1,12 @@
+format: mavai-services/1
+services:
+  catalogue:
+    type: offline-catalogue
+    configuration: {temperature: 0.5}
+    explorations:
+      - {temperature: 1}
+    optimizations:
+      - id: sweep
+        stepper: linear-sweep
+        stepper-config: {key: temperature, step: 1, stop: 1}
+        max-iterations: 1

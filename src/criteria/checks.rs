@@ -28,7 +28,7 @@ pub enum Check<V> {
     Bound {
         name: String,
         policy: CheckPolicy,
-        check: super::view::ViewCheck<V>,
+        check: super::view::BoundCheck<V>,
     },
     Scoped {
         name: String,
@@ -142,12 +142,25 @@ impl Tally {
     }
     fn deterministic(&mut self, identity: Identity, outcome: Outcome) {
         let state = if let Err(v) = outcome {
-            self.condition_failure(identity.optional, v);
+            let failure = if identity.form.is_some() {
+                ContractViolation::new(&identity.name, v.reason())
+            } else {
+                v
+            };
+            self.condition_failure(identity.optional, failure);
             super::evidence::CheckState::Failed
         } else {
             super::evidence::CheckState::Passed
         };
         self.check_states.push((identity, state));
+    }
+    fn transform_failed(&mut self, identity: Identity, failure: ContractViolation) {
+        self.failed_transform |= !self.has_violations();
+        self.check_states
+            .push((identity, super::evidence::CheckState::Skipped));
+        if !self.violations.contains(&failure) {
+            self.violate(failure);
+        }
     }
     pub(super) fn has_violations(&self) -> bool {
         !self.violations.is_empty()
@@ -187,22 +200,24 @@ pub fn run_checks<V>(
                 name,
                 policy,
                 check,
+            } => {
+                let mut identity = policy.sample_identity(name.clone(), reach.input);
+                match check(value, reach) {
+                    Ok((outcome, observed)) => {
+                        identity.observed = observed;
+                        tally.deterministic(identity, outcome);
+                    }
+                    Err(failure) => tally.transform_failed(identity, failure),
+                }
             }
-            | Check::View {
+            Check::View {
                 name,
                 policy,
                 check,
             } => match check(value, reach) {
                 Ok(outcome) => tally.deterministic(policy.identity(name.clone()), outcome),
                 Err(failure) => {
-                    tally.failed_transform |= !tally.has_violations();
-                    tally.check_states.push((
-                        policy.identity(name.clone()),
-                        super::evidence::CheckState::Skipped,
-                    ));
-                    if !tally.violations.contains(&failure) {
-                        tally.violate(failure);
-                    }
+                    tally.transform_failed(policy.identity(name.clone()), failure);
                 }
             },
             Check::Scoped {
@@ -304,7 +319,10 @@ fn ask<V>(
             if let Judgement::Fail { explanation } = &judgement {
                 tally.condition_failure(
                     part.policy.optional,
-                    ContractViolation::new(judge.name(), explanation.clone()),
+                    ContractViolation::new(
+                        part.policy.identity(judge.name().into()).name,
+                        explanation.clone(),
+                    ),
                 );
             }
             (JudgeCheckOutcome::Judged(judgement), attempts)

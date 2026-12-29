@@ -22,7 +22,7 @@ fn literals(values: &[Value]) -> syn::Expr {
     parse_quote!(::feotest::criteria::json::literals(#json))
 }
 
-pub(super) fn bind(form: &Value) -> Result<Option<(&'static str, syn::Expr)>, String> {
+pub(super) fn bind(form: &Value, bound: bool) -> Result<Option<(&'static str, syn::Expr)>, String> {
     let Some((&label, v)) = FORMS.iter().find_map(|key| form.get(key).map(|v| (key, v))) else {
         return Ok(None);
     };
@@ -45,6 +45,8 @@ pub(super) fn bind(form: &Value) -> Result<Option<(&'static str, syn::Expr)>, St
             let list = literals(v.as_array().ok_or("expected a list")?);
             if label == "contains-set" {
                 parse_quote!(::feotest::criteria::json::Comparison::ContainsSet(#list))
+            } else if bound {
+                parse_quote!(::feotest::criteria::json::Comparison::DistinctSet(#list))
             } else {
                 parse_quote!(::feotest::criteria::json::Comparison::EqualsSet(#list))
             }

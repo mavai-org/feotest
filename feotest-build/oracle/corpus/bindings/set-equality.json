@@ -1,0 +1,297 @@
+{
+  "scoring": [
+    {
+      "name": "reordered",
+      "expected": [
+        "hours",
+        "tickets"
+      ],
+      "selected": [
+        "tickets",
+        "hours"
+      ],
+      "bound": true,
+      "literal": true,
+      "legacy": true
+    },
+    {
+      "name": "expected-repeat",
+      "expected": [
+        "hours",
+        "tickets",
+        "hours"
+      ],
+      "selected": [
+        "tickets",
+        "hours"
+      ],
+      "bound": true,
+      "literal": false,
+      "legacy": false
+    },
+    {
+      "name": "response-repeat",
+      "expected": [
+        "hours"
+      ],
+      "selected": [
+        "hours",
+        "hours"
+      ],
+      "bound": true,
+      "literal": false,
+      "legacy": false
+    },
+    {
+      "name": "both-repeat",
+      "expected": [
+        "hours",
+        "hours"
+      ],
+      "selected": [
+        "hours",
+        "hours"
+      ],
+      "bound": true,
+      "literal": true,
+      "legacy": true
+    },
+    {
+      "name": "extra",
+      "expected": [
+        "hours"
+      ],
+      "selected": [
+        "hours",
+        "tickets"
+      ],
+      "bound": false,
+      "literal": false,
+      "legacy": false
+    },
+    {
+      "name": "missing",
+      "expected": [
+        "hours",
+        "tickets"
+      ],
+      "selected": [
+        "hours"
+      ],
+      "bound": false,
+      "literal": false,
+      "legacy": false
+    },
+    {
+      "name": "empty-response",
+      "expected": [
+        "hours"
+      ],
+      "selected": [],
+      "bound": false,
+      "literal": false,
+      "legacy": false
+    },
+    {
+      "name": "boolean-not-number",
+      "expected": [
+        true
+      ],
+      "selected": [
+        1
+      ],
+      "bound": false,
+      "literal": false,
+      "legacy": false
+    },
+    {
+      "name": "number-not-string",
+      "expected": [
+        1
+      ],
+      "selected": [
+        "1"
+      ],
+      "bound": false,
+      "literal": false,
+      "legacy": false
+    },
+    {
+      "name": "null-not-string",
+      "expected": [
+        null
+      ],
+      "selected": [
+        "null"
+      ],
+      "bound": false,
+      "literal": false,
+      "legacy": false
+    },
+    {
+      "name": "typed-repeat",
+      "expected": [
+        null,
+        true,
+        1,
+        "1"
+      ],
+      "selected": [
+        1,
+        "1",
+        null,
+        true,
+        true
+      ],
+      "bound": true,
+      "literal": false,
+      "legacy": false
+    }
+  ],
+  "identity": [
+    {
+      "operator": "equals-set",
+      "source": "bound",
+      "comparison": "membership",
+      "expected": [
+        "a"
+      ],
+      "effectiveOperand": [
+        [
+          "string",
+          "a"
+        ]
+      ],
+      "digest": "05f255b5e7b51285bff1ff8f2d0e6ecc8f8edf680abf2ee79c26b57d39783701"
+    },
+    {
+      "operator": "equals-set",
+      "source": "bound",
+      "comparison": "membership",
+      "expected": [
+        "a",
+        "a"
+      ],
+      "effectiveOperand": [
+        [
+          "string",
+          "a"
+        ]
+      ],
+      "digest": "05f255b5e7b51285bff1ff8f2d0e6ecc8f8edf680abf2ee79c26b57d39783701"
+    },
+    {
+      "operator": "equals-set",
+      "source": "literal",
+      "comparison": "multiset",
+      "expected": [
+        "a"
+      ],
+      "effectiveOperand": [
+        "multiset",
+        [
+          [
+            "string",
+            "a"
+          ]
+        ]
+      ],
+      "digest": "d0b953a6dc6a7aaa1a3147b7ed166967226fe26f6a5cac9b3789fecaa00c7c24"
+    },
+    {
+      "operator": "equals-set",
+      "source": "literal",
+      "comparison": "multiset",
+      "expected": [
+        "a",
+        "a"
+      ],
+      "effectiveOperand": [
+        "multiset",
+        [
+          [
+            "string",
+            "a"
+          ],
+          [
+            "string",
+            "a"
+          ]
+        ]
+      ],
+      "digest": "01461e1216fa8349a01e899526fb980061852815b7d599d97c142a9293c207a5"
+    },
+    {
+      "operator": "equals-set",
+      "source": "legacy",
+      "comparison": "multiset",
+      "expected": [
+        "a"
+      ],
+      "effectiveOperand": [
+        "multiset",
+        [
+          [
+            "string",
+            "a"
+          ]
+        ]
+      ],
+      "digest": "d0b953a6dc6a7aaa1a3147b7ed166967226fe26f6a5cac9b3789fecaa00c7c24"
+    },
+    {
+      "operator": "contains-set",
+      "source": "bound",
+      "comparison": "membership",
+      "expected": [
+        "a",
+        "a"
+      ],
+      "effectiveOperand": [
+        [
+          "string",
+          "a"
+        ]
+      ],
+      "digest": "75d8db01eb71976a475ef0629c9ea355f8f09d1110230e14aa9d0c13e2ee74aa"
+    },
+    {
+      "operator": "contains-set",
+      "source": "bound",
+      "comparison": "occurrences",
+      "expected": [
+        "a",
+        "a"
+      ],
+      "effectiveOperand": [
+        "multiset",
+        [
+          [
+            "string",
+            "a"
+          ],
+          [
+            "string",
+            "a"
+          ]
+        ]
+      ],
+      "digest": "69a989de24876bc721c0fe1a4dd5738e803b36968c2cb24ad32d578f84b33afc"
+    },
+    {
+      "operator": "contains-set",
+      "source": "bound",
+      "comparison": "occurrences",
+      "expected": [
+        "a"
+      ],
+      "effectiveOperand": [
+        [
+          "string",
+          "a"
+        ]
+      ],
+      "digest": "75d8db01eb71976a475ef0629c9ea355f8f09d1110230e14aa9d0c13e2ee74aa"
+    }
+  ]
+}
