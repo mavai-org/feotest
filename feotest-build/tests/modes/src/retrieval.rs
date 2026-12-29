@@ -19,6 +19,46 @@ mod mixed {
     include!(concat!(env!("OUT_DIR"), "/retrieval-mixed.rs"));
 }
 
+#[allow(dead_code)]
+mod multiplicity {
+    include!(concat!(env!("OUT_DIR"), "/retrieval-multiplicity.rs"));
+}
+
+pub fn verify_multiplicity() {
+    use feotest::{
+        controls::TokenLedger,
+        criteria::{
+            CriterionOutcome::{Fail, Pass},
+            Sample,
+        },
+    };
+    use serde_json::json;
+    let criteria = multiplicity::Contract::new().criteria();
+    let inputs = multiplicity::inputs();
+    let valid = json!({"bound": [true, "1", 1], "literal":["hours","hours"],
+                       "contains":["hours"], "legacy":["hours"]});
+    for (field, observed, outcome) in [
+        ("bound", json!([true, "1", 1]), Pass),
+        ("bound", json!([1.0, 1, true, true, "1", "1"]), Pass),
+        ("bound", json!([true, 1]), Fail),
+        ("bound", json!([1, "1"]), Fail),
+        ("bound", json!([true, "1"]), Fail),
+        ("bound", json!([true, "1", 1, null]), Fail),
+        ("literal", json!(["hours"]), Fail),
+        ("literal", json!(["hours", "hours", "hours"]), Fail),
+        ("legacy", json!(["hours", "hours"]), Fail),
+        ("contains", json!([]), Fail),
+    ] {
+        let mut response = valid.clone();
+        response[field] = observed;
+        let output = response.to_string();
+        let result = criteria
+            .evaluate_sample(&Sample::new(&inputs[0], &output), &mut TokenLedger::new())
+            .unwrap();
+        assert_eq!(result[0].outcome(), outcome, "{response}");
+    }
+}
+
 const KEY: &str = "mavai:assessment/1";
 const DIGEST: &str = "3c2507f8ec7348147d3340a726a7e79e949ca713921a8f8d2b6b620b3b0042df";
 static TEST_MODE: AtomicBool = AtomicBool::new(false);
@@ -210,6 +250,30 @@ pub fn verify_sizing(dir: &Path) {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].name(), "hours");
             assert_ne!(rows[0].total(), measured_size);
+        }
+    }
+}
+
+pub fn labelled_set_observations_preserve_source_semantics() {
+    use feotest::criteria::json::Comparison;
+    let corpus: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../oracle/corpus/bindings/set-equality.json"
+    ))
+    .unwrap();
+    for case in corpus["scoring"].as_array().unwrap() {
+        let expected = case["expected"].as_array().unwrap();
+        let selected = &case["selected"];
+        for (source, comparison) in [
+            ("bound", Comparison::DistinctSet(expected.clone())),
+            ("literal", Comparison::EqualsSet(expected.clone())),
+            ("legacy", Comparison::EqualsSet(expected.clone())),
+        ] {
+            assert_eq!(
+                comparison.on(Some("$[*]"), "ids", false)(selected).is_ok(),
+                case[source].as_bool().unwrap(),
+                "{} {source}",
+                case["name"]
+            );
         }
     }
 }

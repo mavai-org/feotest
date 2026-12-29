@@ -27,10 +27,9 @@ pub(super) fn checks(
                         .enumerate()
                     {
                         let descriptor = &check.descriptor;
-                        let operand = contract
-                            .operands
-                            .get(&check.origin)
-                            .map_or(&descriptor.literal, |table| &table.values[index]);
+                        let table = contract.operands.get(&check.origin);
+                        let operand =
+                            table.map_or(&descriptor.literal, |table| &table.values[index]);
                         checks.push(json!([
                             row.name,
                             ordinal,
@@ -40,7 +39,7 @@ pub(super) fn checks(
                             descriptor.judge,
                             check.optional,
                             contract.criteria[*i]["optional-slack"],
-                            normalized(check.op.label(), operand)
+                            normalized(check.op.label(), operand, table.is_some())
                         ]));
                     }
                 }
@@ -97,23 +96,29 @@ fn unique(mut values: Vec<Value>) -> Value {
     values.dedup();
     Value::Array(values)
 }
-fn set(entries: &[Value]) -> Value {
-    unique(
-        entries
-            .iter()
-            .map(|v| match v {
-                Value::Null => json!(["null", null]),
-                Value::Bool(_) => json!(["boolean", v]),
-                Value::Number(_) => json!(["number", decimal(v)]),
-                _ => json!(["string", v]),
-            })
-            .collect(),
-    )
+fn typed_members(entries: &[Value]) -> Vec<Value> {
+    entries
+        .iter()
+        .map(|v| match v {
+            Value::Null => json!(["null", null]),
+            Value::Bool(_) => json!(["boolean", v]),
+            Value::Number(_) => json!(["number", decimal(v)]),
+            _ => json!(["string", v]),
+        })
+        .collect()
 }
-fn normalized(op: &str, value: &Value) -> Value {
+fn set(entries: &[Value]) -> Value {
+    unique(typed_members(entries))
+}
+fn normalized(op: &str, value: &Value, bound: bool) -> Value {
     match op {
         "eq" | "ne" | "lt" | "le" | "gt" | "ge" => json!(decimal(value)),
         "one-of" => unique(value.as_array().expect("alternatives").clone()),
+        "equals-set" if !bound => {
+            let mut members = typed_members(value.as_array().expect("members"));
+            members.sort_by_cached_key(encode);
+            json!(["multiset", members])
+        }
         "equals-set" | "contains-set" => set(value.as_array().expect("members")),
         "set-of" => {
             let required = set(&crate::semantics::unique_members(value, "required"));
@@ -178,6 +183,65 @@ pub(super) fn encode(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn effective_checks(source: Value) -> Vec<Vec<Value>> {
+        let mut yaml = serde_yaml::to_value(source).unwrap();
+        let operands =
+            crate::resources::resolve(std::path::Path::new("contract.yaml"), &mut yaml, true)
+                .unwrap();
+        let mut contract: Contract = serde_yaml::from_value(yaml).unwrap();
+        contract.operands = operands;
+        let criteria = super::super::criteria::Criteria::bind(&contract, &[])
+            .unwrap_or_else(|_| panic!("mixed contract"));
+        checks(&contract, &criteria).unwrap()
+    }
+
+    #[test]
+    fn set_equality_identity_vectors() {
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../oracle/corpus/bindings/set-equality.json"
+        ))
+        .unwrap();
+        for vector in vectors["identity"].as_array().unwrap() {
+            let expected = &vector["expected"];
+            if vector["comparison"] == "occurrences" && expected.as_array().unwrap().len() > 1 {
+                continue; // Rust uses membership for contains-set.
+            }
+            let mut declaration = json!({
+                "format":"mavai-contract/1", "contract":"set-identity", "service":"catalogue",
+                "transforms":{"ids":"json"},
+                "criteria":[{"name":"correct", "threshold":0.8, "postconditions":[{"contains":{"from-input":"text"}}]}],
+                "inputs":[{"input":"question", "values":{"text":"a"}}]
+            });
+            let operand = if vector["source"] == "bound" {
+                declaration["inputs"][0]["values"]["members"] = expected.clone();
+                json!({"from-input":"members"})
+            } else {
+                expected.clone()
+            };
+            let check =
+                json!({"in":"ids","path":"$[*]",vector["operator"].as_str().unwrap():operand});
+            if vector["source"] == "legacy" {
+                declaration["inputs"][0]["expected"] = check;
+            } else {
+                declaration["criteria"][0]["postconditions"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(check);
+            }
+            let checks = effective_checks(declaration);
+            assert_eq!(checks[0][1][8], vector["effectiveOperand"], "{vector}");
+            assert_eq!(
+                digest(&[json!("question")], checks),
+                vector["digest"],
+                "{vector}"
+            );
+        }
+        assert_eq!(
+            normalized("equals-set", &json!([]), false),
+            json!(["multiset", []])
+        );
+    }
+
     #[test]
     fn published_identity_vectors_use_resolved_operands() {
         let examples: Value =

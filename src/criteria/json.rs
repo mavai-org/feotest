@@ -32,6 +32,8 @@ pub enum Comparison {
     Count(usize),
     /// Multiset equality.
     EqualsSet(Vec<Value>),
+    /// Mathematical set equality on strict JSON values, ignoring repeated occurrences.
+    DistinctSet(Vec<Value>),
     /// Set containment.
     ContainsSet(Vec<Value>),
     /// Required and tolerated members of a selection.

@@ -133,7 +133,12 @@ fn default_view<'a>(source: &'a Value, views: &'a Views) -> Option<&'a str> {
     crate::semantics::default_view(source, sole_view)
 }
 
-fn literal_op(form: &Value, origin: &str, bindings: &[Binding<'_>]) -> Result<Op, Diagnostic> {
+fn resolved_op(
+    form: &Value,
+    origin: &str,
+    bindings: &[Binding<'_>],
+    bound: bool,
+) -> Result<Op, Diagnostic> {
     let required_text = |k: &str| {
         form[k]
             .as_str()
@@ -158,7 +163,7 @@ fn literal_op(form: &Value, origin: &str, bindings: &[Binding<'_>]) -> Result<Op
             serde_json::from_value(form["one-of"].clone())
                 .map_err(|_| diagnostic(format!("{origin}.one-of: expected text alternatives")))?,
         )
-    } else if let Some((label, expr)) = super::comparison::bind(form).map_err(diagnostic)? {
+    } else if let Some((label, expr)) = super::comparison::bind(form, bound).map_err(diagnostic)? {
         Op::Comparison(label, expr)
     } else if let Some(expected) = form["is"].as_bool() {
         Op::Boolean(expected)
@@ -183,7 +188,7 @@ fn bound_op(
     tables: &crate::operands::Tables,
 ) -> Result<Op, Diagnostic> {
     let Some(table) = tables.get(origin) else {
-        return literal_op(form, origin, bindings);
+        return resolved_op(form, origin, bindings, false);
     };
     let key = &table.operator;
     let values = &table.values;
@@ -202,7 +207,7 @@ fn bound_op(
     let mut ops = Vec::with_capacity(values.len());
     for value in values {
         concrete[key] = value.clone();
-        ops.push(literal_op(&concrete, origin, bindings)?);
+        ops.push(resolved_op(&concrete, origin, bindings, true)?);
     }
     Ok(Op::Bound(
         ops[0].label(),

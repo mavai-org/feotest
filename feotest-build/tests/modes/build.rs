@@ -19,6 +19,7 @@ fn main() -> Result<(), String> {
         ),
         ("retrieval-swapped.yaml", "retrieval-swapped.rs"),
         ("retrieval-mixed.yaml", "retrieval-mixed.rs"),
+        ("retrieval-multiplicity.yaml", "retrieval-multiplicity.rs"),
     ] {
         feotest_build::compile_with_bindings(
             contract,

@@ -44,6 +44,8 @@ fn main() {
         return;
     }
     retrieval::verify(&std::path::Path::new(&directory).join("retrieval"));
+    retrieval::labelled_set_observations_preserve_source_semantics();
+    retrieval::verify_multiplicity();
     retrieval::verify_sizing(std::path::Path::new(&directory));
     risk::verify(std::path::Path::new(&directory));
     let root = std::path::Path::new(&directory).join("experiments");
