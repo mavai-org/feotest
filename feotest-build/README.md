@@ -1,6 +1,6 @@
 # feotest-build
 
-Compile a pair of YAML declarations from a Cargo build script. Add this crate as a build dependency and feotest 0.9.0 as a regular dependency. Register the local service type in the build script.
+Compile a pair of YAML declarations from a Cargo build script. Add this crate as a build dependency and feotest 0.10.0 as a regular dependency. Register the local service type in the build script.
 
 ```rust
 fn main() -> Result<(), String> {
