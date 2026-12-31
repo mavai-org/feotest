@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-31
+
+Compile decision-model YAML using feotest-build 0.3.0 and enable the decision-model runtime feature to measure System One outcomes.
+
 ## [0.9.0] - 2026-12-29
 
 Declare per-input operands in `values` and reference them from criterion comparisons and judge rubrics with `from-input`. Existing `inputs[].expected` declarations keep their scoring and emit one deprecation warning per file. Baseline matching includes the complete assessment when a contract consumes a bound value. Measure, test, explore and optimize retain bounded evidence for each input occurrence. Use `feotest-build` 0.2.0 to compile these declarations.
