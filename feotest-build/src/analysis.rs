@@ -112,7 +112,7 @@ fn resolve_service(
     for (service_name, definition) in definitions.services {
         let builtin = matches!(
             definition.kind.as_str(),
-            "language-model" | "language-model-judge"
+            "language-model" | "language-model-judge" | "decision-model"
         );
         if builtin && service_name != name {
             continue;

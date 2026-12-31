@@ -25,6 +25,10 @@ use crate::controls::{TokenLedger, Usage};
 #[derive(Debug, Clone)]
 // mavai-ref: JVI-W6A4WRA — do not remove (resolves in mavai-orchestrator)
 pub struct Cost {
+    #[cfg(feature = "decision-model")]
+    pub(crate) capture_decision: bool,
+    #[cfg(feature = "decision-model")]
+    pub(crate) decision: Option<crate::judging::decision_capture::Exchange>,
     caller: String,
     ledger: TokenLedger,
 }
@@ -40,6 +44,10 @@ impl Cost {
     pub fn new(caller: &str) -> Self {
         assert!(!caller.is_empty(), "a cost handle needs a caller name");
         Self {
+            #[cfg(feature = "decision-model")]
+            capture_decision: false,
+            #[cfg(feature = "decision-model")]
+            decision: None,
             caller: caller.to_owned(),
             ledger: TokenLedger::new(),
         }

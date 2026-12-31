@@ -1,0 +1,12 @@
+format: mavai-services/1
+services:
+  ticket-router:
+    type: decision-model
+    configuration:
+      provider: fixture-a
+      model: router-a-v1
+      questions:
+        route:
+          type: choice
+          instructions: Choose the team responsible for resolving the ticket.
+          labels: {}

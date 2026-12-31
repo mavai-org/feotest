@@ -1,4 +1,9 @@
 {
+  "decision-chat-setting.yaml": {"category": "decision-configuration", "path": "/services/ticket-router/configuration/temperature"},
+  "decision-unknown-key.yaml": {"category": "decision-configuration", "path": "/services/ticket-router/configuration/prompt"},
+  "decision-empty-labels.yaml": {"category": "decision-configuration", "path": "/services/ticket-router/configuration/questions/route/labels", "value": {"billing": "Bills"}},
+  "decision-two-questions.yaml": {"category": "decision-configuration", "path": "/services/ticket-router/configuration/questions/other"},
+  "decision-invalid-initial.yaml": {"category": "decision-configuration", "path": "/services/ticket-router/optimizations/0/initial", "value": {"deadline-ms": 20}},
   "format-identifier.yaml": {"category": "format-identifier", "path": "/format", "value": "mavai-contract/1"},
   "missing-required-key.yaml": {"category": "missing-required-key", "path": "/criteria", "value": [{"contains": "ok"}]},
   "unknown-key.yaml": {"category": "unknown-key", "path": "/flavour"},

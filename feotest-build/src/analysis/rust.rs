@@ -54,7 +54,22 @@ impl CheckedContract {
             ),)
         });
         let kind = &service.kind;
-        let (factor_declarations, factor_profile, provenance) = if self.assessment.is_some() {
+        let decision = kind == "decision-model";
+        let provider = service
+            .factors
+            .iter()
+            .find(|(k, _)| k == "provider")
+            .map_or("", |(_, v)| v.as_str());
+        let endpoint_decl = decision.then(|| {
+            quote::quote!(CovariateDeclaration::new(
+                "endpoint",
+                CovariateCategory::Configuration
+            ),)
+        });
+        let endpoint=decision.then(|| quote::quote!(.put("endpoint",::feotest::judging::deployment_id(#provider).expect("invalid decision-model deployment"))));
+        let (factor_declarations, factor_profile, provenance) = if self.assessment.is_some()
+            && !decision
+        {
             let record = quote::quote!(fn baseline_factors(&self) -> ::std::collections::BTreeMap<String,String> {
                 [("serviceType".to_owned(),#kind.to_owned()), #((#factor_names.to_owned(), #factor_values.to_string())),*].into()
             });
@@ -73,10 +88,10 @@ impl CheckedContract {
         quote::quote! { #provenance
                 fn covariates(&self) -> ::std::vec::Vec<::feotest::service_contract::CovariateDeclaration> {
                     use ::feotest::service_contract::{CovariateCategory, CovariateDeclaration};
-                    ::std::vec![#factor_declarations #assessment_decl #declaration #(CovariateDeclaration::new(#computed_keys,CovariateCategory::Configuration)),*]
+                    ::std::vec![#endpoint_decl #factor_declarations #assessment_decl #declaration #(CovariateDeclaration::new(#computed_keys,CovariateCategory::Configuration)),*]
                 }
                 fn resolve_covariates(&self) -> ::feotest::spec::CovariateProfile {
-                    ::feotest::spec::CovariateProfile::builder()#factor_profile #assessment #identity #(.put(#computed_keys,#computed_values()))* .build()
+                    ::feotest::spec::CovariateProfile::builder()#endpoint #factor_profile #assessment #identity #(.put(#computed_keys,#computed_values()))* .build()
                 }
         }
     }

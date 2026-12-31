@@ -1,0 +1,68 @@
+[
+  {
+    "answers": {
+      "route": {
+        "status": "selected",
+        "label": null,
+        "probabilities": {
+          "a": 1
+        }
+      }
+    }
+  },
+  {
+    "answers": {
+      "route": {
+        "status": "tie",
+        "label": "a",
+        "probabilities": {
+          "a": 1
+        }
+      }
+    }
+  },
+  {
+    "answers": {
+      "route": {
+        "status": "abstained",
+        "label": null,
+        "probabilities": {
+          "a": 1
+        }
+      }
+    }
+  },
+  {
+    "answers": {
+      "route": {
+        "status": "selected",
+        "label": "a",
+        "probabilities": null
+      }
+    }
+  },
+  {
+    "answers": {
+      "route": {
+        "status": "selected",
+        "label": "a",
+        "probabilities": {
+          "a": 1.1
+        }
+      }
+    }
+  },
+  {
+    "answers": {}
+  },
+  {
+    "answers": {
+      "route": {
+        "status": "abstained",
+        "label": null,
+        "probabilities": null
+      }
+    },
+    "model": "router-a"
+  }
+]

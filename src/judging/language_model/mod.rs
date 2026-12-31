@@ -8,6 +8,10 @@
 //! then the provider's own variable. `MAVAI_LLM_MODEL` names the model when
 //! the judge does not.
 
+#[cfg(feature = "decision-model")]
+mod decision;
+#[cfg(feature = "decision-model")]
+pub use decision::{ChoiceConfig, choice_service, deployment_id};
 mod builder;
 mod judge;
 mod provider;

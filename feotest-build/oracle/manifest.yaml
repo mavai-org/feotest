@@ -35,6 +35,7 @@ covers:
   - mavai-services/1
 
 categories:
+  decision-configuration: { spec: "MAVAI-SERVICES-FORMAT.md (decision-model)", refusal: structural }
   binding-shape: { spec: "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", refusal: structural }
   binding-missing: { spec: "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", refusal: semantic }
   binding-invalid: { spec: "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", refusal: semantic }
@@ -378,3 +379,11 @@ corpus:
   - {"file": "bound-missing-file.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-invalid", "services": "services-museum.yaml"}
   - {"file": "bound-invalid-graded-set.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "binding-invalid"}
   - {"file": "bound-legacy-multiple-criteria.yaml", "format": "mavai-contract/1", "outcome": "refused", "category": "expected-requires-single-criterion", "services": "services-museum.yaml"}
+  - { file: decision-router.yaml, format: mavai-services/1, outcome: loads, spec: "MAVAI-SERVICES-FORMAT.md (decision-model)" }
+  - { file: decision-empty-labels.yaml, format: mavai-services/1, outcome: refused, category: decision-configuration }
+  - { file: decision-two-questions.yaml, format: mavai-services/1, outcome: refused, category: decision-configuration }
+  - { file: decision-chat-setting.yaml, format: mavai-services/1, outcome: refused, category: decision-configuration }
+  - { file: decision-unknown-key.yaml, format: mavai-services/1, outcome: refused, category: decision-configuration }
+  - { file: decision-invalid-initial.yaml, format: mavai-services/1, outcome: refused, category: decision-configuration }
+  - { file: decision-repeated-point.yaml, format: mavai-services/1, outcome: refused, category: exploration-duplicate-point }
+  - { file: contract-ticket-routing.yaml, format: mavai-contract/1, outcome: loads, spec: "MAVAI-SERVICES-FORMAT.md (decision-model)", services: decision-router.yaml }

@@ -65,3 +65,17 @@ impl Pacing {
         pace
     }
 }
+
+pub(super) fn decision_pacing_ms(pacing: &serde_json::Value) -> u64 {
+    let explicit = pacing["min-ms-per-sample"].as_u64().unwrap_or(0);
+    // Rates are schema-validated as finite and positive. Round up to a whole millisecond.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "schema-validated positive rate rounded up to whole milliseconds"
+    )]
+    let rate = |key: &str, unit: f64| pacing[key].as_f64().map_or(0, |n| (unit / n).ceil() as u64);
+    explicit
+        .max(rate("max-requests-per-second", 1000.0))
+        .max(rate("max-requests-per-minute", 60000.0))
+}

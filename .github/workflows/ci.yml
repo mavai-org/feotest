@@ -39,6 +39,9 @@ jobs:
         run: >-
           cargo test --locked --features language-model-judge --lib released_server::
 
+      - name: Verify the System One wire oracle
+        run: cargo test --locked --features decision-model --lib matches_every_system_one_wire_vector
+
       - name: Compile YAML judges and verify requests on loopback
         run: cargo test --locked --manifest-path feotest-build/tests/judges/Cargo.toml
 

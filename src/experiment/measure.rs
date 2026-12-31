@@ -177,7 +177,58 @@ where
     /// Panics if `require_normative` is set and the contract declares no
     /// normative criteria, or if a service invocation yields a defect.
     fn execute(self, require_normative: bool) -> MeasureResult {
+        self.execute_sampled(require_normative, |contract, criteria, _, input| {
+            sample_contract(contract, criteria, input)
+        })
+    }
+
+    /// Measure a decision-model contract and retain bounded transport and criterion outcomes.
+    ///
+    /// # Panics
+    /// A service defect, unknown criterion or incomplete observation aborts the measurement.
+    #[cfg(feature = "decision-model")]
+    #[must_use]
+    pub fn measure_decisions(self, criterion: &str) -> (MeasureResult, Vec<serde_json::Value>) {
+        let mut rows = Vec::new();
+        let measured = self.execute_sampled(false, |contract, criteria, position, input| {
+            let mut cost = crate::controls::Cost::new(contract.id());
+            cost.capture_decision = true;
+            let evaluated = super::engine::sample_with_cost(contract, criteria, input, &mut cost)?;
+            if let Some(position) = position {
+                rows.push(crate::judging::decision_capture::row(
+                    position.input_index,
+                    criterion,
+                    &evaluated,
+                    cost.decision,
+                ));
+            }
+            Ok(evaluated)
+        });
+        (measured, rows)
+    }
+
+    fn execute_sampled<F>(self, require_normative: bool, mut sample: F) -> MeasureResult
+    where
+        F: FnMut(
+            &T,
+            &crate::criteria::Criteria<T::Output>,
+            Option<crate::criteria::TrialPosition>,
+            &T::Input,
+        ) -> Result<super::SampleEvaluation, super::SampleAbort>,
+    {
         let service_contract = (self.factory)();
+        let mut config =
+            service_contract.configure_run(ExecutionConfig::new(self.config.samples()));
+        // An explicit measure-builder override takes precedence over the service default.
+        if let Some(duration) = self.config.time_budget() {
+            config = ExecutionConfig::set_time_budget(config, duration);
+        }
+        if let Some(tokens) = self.config.token_budget() {
+            config = ExecutionConfig::set_token_budget(config, tokens);
+        }
+        if let Some(pacing) = self.config.pacing_config() {
+            config = ExecutionConfig::set_pacing(config, pacing.clone());
+        }
         let inputs_identity = crate::spec::identity::corpus(&service_contract, self.inputs);
         assert!(
             self.spec_resolver.is_none() || inputs_identity.is_some(),
@@ -190,13 +241,13 @@ where
         }
 
         let token_recorder = TokenRecorder::new();
-        let result = ExecutionEngine::run_with_limits(
-            &self.config,
+        let result = ExecutionEngine::run_positioned(
+            &config,
             self.inputs,
             &token_recorder,
             crate::controls::run::current(),
             &judge_limits(&criteria),
-            |input: &T::Input| sample_contract(&service_contract, &criteria, input),
+            |position, input| sample(&service_contract, &criteria, position, input),
         )
         .unwrap_or_else(|abort| {
             panic!("\n\n{}\n", abort.describe("measure experiment"));
@@ -212,7 +263,7 @@ where
 
         let spec = build_spec(
             &self.service_contract_id,
-            &self.config,
+            &config,
             &result,
             self.experiment_id.as_deref(),
             self.expires_in_days,
