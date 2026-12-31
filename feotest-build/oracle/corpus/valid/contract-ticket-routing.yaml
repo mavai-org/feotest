@@ -1,0 +1,19 @@
+format: mavai-contract/1
+contract: ticket-routing
+service: ticket-router
+transforms:
+  decision: json
+criteria:
+  - name: routes-correctly
+    postconditions:
+      - {in: decision, path: '$.answers.route.status', equals: selected}
+      - {in: decision, path: '$.answers.route.label', equals: {from-input: expected-team}}
+inputs:
+  - input: I was charged twice for one invoice.
+    values: {expected-team: billing}
+  - input: My export stops halfway through.
+    values: {expected-team: technical}
+  - input: I lost access after changing my phone.
+    values: {expected-team: account}
+  - input: My reset link opens an error page.
+    values: {expected-team: account}

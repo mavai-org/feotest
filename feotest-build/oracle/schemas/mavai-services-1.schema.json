@@ -60,7 +60,7 @@
         "type": {
           "type": "string",
           "minLength": 1,
-          "$comment": "SII.7: names a service implementation in the type registry — a built-in (language-model, language-model-judge) or a user type registered in host code. Registry resolution is semantic, manifest-carried."
+          "$comment": "SII.7: names a service implementation in the type registry — a built-in (language-model, language-model-judge, decision-model) or a user type registered in host code. Registry resolution is semantic, manifest-carried."
         },
         "configuration": {
           "type": "object",
@@ -122,28 +122,38 @@
               }
             },
             "else": {
-              "properties": {
-                "configuration": {
-                  "properties": {"pacing": {"$ref": "#/$defs/pacing"}},
-                  "additionalProperties": {"$ref": "#/$defs/scalarValue"},
-                  "$comment": "SII.7: for a user-registered type the factory's signature is the configuration schema (validated by the reader at load time, not expressible here); values are scalars. The reader-level pacing key (SII.8) is the reader's, never the factory's."
-                },
-                "explorations": {
-                  "items": {
-                    "type": "object",
-                    "minProperties": 1,
+              "if": {"properties": {"type": {"const": "decision-model"}}},
+              "then": {
+                "properties": {
+                  "configuration": {"$ref": "#/$defs/decisionModelConfiguration"},
+                  "explorations": {"items": {"$ref": "#/$defs/decisionModelDelta"}},
+                  "optimizations": {"items": {"properties": {"initial": {"$ref": "#/$defs/decisionModelDelta"}}}}
+                }
+              },
+              "else": {
+                "properties": {
+                  "configuration": {
                     "properties": {"pacing": {"$ref": "#/$defs/pacing"}},
-                    "additionalProperties": {"$ref": "#/$defs/scalarValue"}
-                  }
-                },
-                "optimizations": {
-                  "items": {
-                    "properties": {
-                      "initial": {
-                        "type": "object",
-                        "minProperties": 1,
-                        "properties": {"pacing": {"$ref": "#/$defs/pacing"}},
-                        "additionalProperties": {"$ref": "#/$defs/scalarValue"}
+                    "additionalProperties": {"$ref": "#/$defs/scalarValue"},
+                    "$comment": "SII.7: for a user-registered type the factory's signature is the configuration schema (validated by the reader at load time, not expressible here); values are scalars. The reader-level pacing key (SII.8) is the reader's, never the factory's."
+                  },
+                  "explorations": {
+                    "items": {
+                      "type": "object",
+                      "minProperties": 1,
+                      "properties": {"pacing": {"$ref": "#/$defs/pacing"}},
+                      "additionalProperties": {"$ref": "#/$defs/scalarValue"}
+                    }
+                  },
+                  "optimizations": {
+                    "items": {
+                      "properties": {
+                        "initial": {
+                          "type": "object",
+                          "minProperties": 1,
+                          "properties": {"pacing": {"$ref": "#/$defs/pacing"}},
+                          "additionalProperties": {"$ref": "#/$defs/scalarValue"}
+                        }
                       }
                     }
                   }
@@ -151,6 +161,82 @@
               }
             }
           }
+        }
+      ]
+    },
+    "decisionModelDelta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "questions": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "choice"
+              },
+              "instructions": {
+                "type": "string",
+                "minLength": 1
+              },
+              "labels": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "minLength": 1
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "maxProperties": 255
+              }
+            },
+            "required": [
+              "type",
+              "instructions",
+              "labels"
+            ]
+          },
+          "maxProperties": 1
+        },
+        "pacing": {
+          "$ref": "#/$defs/pacing"
+        },
+        "retry": {
+          "$ref": "#/$defs/retry"
+        },
+        "deadline-ms": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "decisionModelConfiguration": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/decisionModelDelta"
+        },
+        {
+          "required": [
+            "provider",
+            "model",
+            "questions"
+          ]
         }
       ]
     },

@@ -102,6 +102,7 @@ pub(super) fn resolve(
             }
             r
         }
+        "decision-model" => decision(name, cfg, numeric)?,
         "language-model-judge" => {
             if numeric.is_some_and(|key| !matches!(key, "temperature" | "top-p")) {
                 return Err(bad("unsupported numeric judge parameter"));
@@ -467,6 +468,74 @@ fn explorations(
         }
     }
     Ok(points_out)
+}
+
+fn decision(
+    name: &str,
+    cfg: &serde_yaml::Value,
+    numeric: Option<&str>,
+) -> Result<Resolved, Diagnostic> {
+    let c = serde_json::to_value(cfg).map_err(bad)?;
+    let model = c["model"]
+        .as_str()
+        .ok_or_else(|| bad("decision model revision required"))?;
+    let provider = c["provider"]
+        .as_str()
+        .ok_or_else(|| bad("decision provider required"))?;
+    let questions = c["questions"]
+        .as_object()
+        .filter(|q| q.len() == 1)
+        .ok_or_else(|| bad("expected one choice question"))?;
+    let (question, q) = questions.iter().next().unwrap();
+    let instructions = q["instructions"]
+        .as_str()
+        .ok_or_else(|| bad("expected choice instructions"))?;
+    let labels = q["labels"]
+        .as_object()
+        .ok_or_else(|| bad("expected choice labels"))?;
+    let entries = labels
+        .iter()
+        .map(|(k, v)| {
+            let v = v.as_str().ok_or_else(|| bad("invalid label description"))?;
+            Ok::<_, Diagnostic>(quote::quote!((#k,#v)))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let deadline = c["deadline-ms"].as_u64().unwrap_or(600_000);
+    let attempts = u32::try_from(c["retry"]["attempts"].as_u64().unwrap_or(1)).map_err(bad)?;
+    let delay = c["retry"]["delay-ms"].as_u64().unwrap_or(0);
+    let deadline_expr: syn::Expr = match numeric {
+        None => parse_quote!(#deadline),
+        Some("deadline-ms") => parse_quote!(value as u64),
+        Some(_) => return Err(bad("unsupported numeric decision-model parameter")),
+    };
+    let arg = parse_quote!(::feotest::judging::ChoiceConfig {provider:#provider,model:#model,question:#question,instructions:#instructions,labels:&[#(#entries),*],deadline_ms:#deadline_expr,attempts:#attempts,delay_ms:#delay});
+    let digest = format!(
+        "{:x}",
+        Sha256::digest(c["questions"].to_string().as_bytes())
+    );
+    Ok(Resolved {
+        name: name.into(),
+        kind: "decision-model".into(),
+        signature: Signature::Text,
+        path: parse_quote!(::feotest::judging::choice_service),
+        arguments: Some(vec![arg]),
+        controls: None,
+        covariates: vec![],
+        factors: vec![
+            ("provider".into(), provider.into()),
+            ("model".into(), model.into()),
+            (
+                "pacing-ms".into(),
+                controls::decision_pacing_ms(&c["pacing"]).to_string(),
+            ),
+            ("questions".into(), digest),
+            ("deadline-ms".into(), deadline.to_string()),
+            (
+                "retry".into(),
+                serde_json::json!({"attempts":attempts,"delay-ms":delay}).to_string(),
+            ),
+        ],
+    })
 }
 
 #[cfg(test)]

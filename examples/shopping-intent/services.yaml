@@ -1,0 +1,19 @@
+format: mavai-services/1
+services:
+  shopping-router:
+    type: decision-model
+    configuration:
+      provider: fixture
+      model: mock/shopping-v1
+      deadline-ms: 500
+      retry: {attempts: 2, delay-ms: 0}
+      questions:
+        intent:
+          type: choice
+          instructions: Identify the action the shopper is asking the app to take.
+          labels:
+            shopping: Add products to the basket, remove them, or change their quantities.
+            request-recipe: Suggest a dish or explain how to prepare it.
+            show-account-status: Show the customer's account standing, membership status, or reward points balance.
+    explorations:
+      - model: mock/shopping-v2

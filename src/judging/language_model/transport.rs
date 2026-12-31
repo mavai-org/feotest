@@ -102,29 +102,7 @@ pub(super) fn post(
     body: &str,
     deadline: Duration,
 ) -> Result<Value, Failed> {
-    let mut request = agent.post(endpoint);
-    for (name, value) in headers {
-        request = request.set(name, value);
-    }
-    match request.send_string(body) {
-        Ok(response) => read_body(response, endpoint, deadline),
-        Err(ureq::Error::Status(status, response)) => {
-            Err(failed_status(status, response, endpoint))
-        }
-        Err(ureq::Error::Transport(transport)) => {
-            Err(failed_transport(&transport, endpoint, deadline))
-        }
-    }
-}
-
-fn read_body(
-    response: ureq::Response,
-    endpoint: &str,
-    deadline: Duration,
-) -> Result<Value, Failed> {
-    let text = response
-        .into_string()
-        .map_err(|error| failed_io(&error, endpoint, deadline))?;
+    let text = post_text(agent, endpoint, headers, body, deadline)?;
     // A body that arrived is a delivered answer: never asked for again.
     serde_json::from_str(&text).map_err(|error| {
         Failed::delivery(
@@ -133,6 +111,30 @@ fn read_body(
             false,
         )
     })
+}
+
+pub(super) fn post_text(
+    agent: &ureq::Agent,
+    endpoint: &str,
+    headers: &[(&'static str, String)],
+    body: &str,
+    deadline: Duration,
+) -> Result<String, Failed> {
+    let mut request = agent.post(endpoint);
+    for (name, value) in headers {
+        request = request.set(name, value);
+    }
+    match request.send_string(body) {
+        Ok(response) => response
+            .into_string()
+            .map_err(|e| failed_io(&e, endpoint, deadline)),
+        Err(ureq::Error::Status(status, response)) => {
+            Err(failed_status(status, response, endpoint))
+        }
+        Err(ureq::Error::Transport(transport)) => {
+            Err(failed_transport(&transport, endpoint, deadline))
+        }
+    }
 }
 
 fn failed_status(status: u16, response: ureq::Response, endpoint: &str) -> Failed {

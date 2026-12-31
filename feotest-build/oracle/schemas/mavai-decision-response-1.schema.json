@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mavai-org/mavai-R/inst/formats/schemas/mavai-decision-response-1.schema.json",
+  "title": "Canonical response to one named exclusive-choice question",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "answers": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "selected"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "probabilities": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "minLength": 1
+                },
+                "additionalProperties": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "maxProperties": 255
+              }
+            },
+            "required": [
+              "status",
+              "label",
+              "probabilities"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "tie"
+              },
+              "label": {
+                "type": "null"
+              },
+              "probabilities": {
+                "type": "object",
+                "minProperties": 2,
+                "propertyNames": {
+                  "minLength": 1
+                },
+                "additionalProperties": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "maxProperties": 255
+              }
+            },
+            "required": [
+              "status",
+              "label",
+              "probabilities"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "abstained"
+              },
+              "label": {
+                "type": "null"
+              },
+              "probabilities": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "status",
+              "label",
+              "probabilities"
+            ]
+          }
+        ]
+      },
+      "maxProperties": 1
+    }
+  },
+  "required": [
+    "answers"
+  ]
+}

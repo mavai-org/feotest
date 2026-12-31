@@ -180,7 +180,10 @@ impl<'a> Registry<'a> {
         let mut entries = BTreeMap::new();
         for binding in bindings.iter().filter(|b| b.namespace == "type") {
             if binding.name.is_empty()
-                || matches!(binding.name, "language-model" | "language-model-judge")
+                || matches!(
+                    binding.name,
+                    "language-model" | "language-model-judge" | "decision-model"
+                )
             {
                 return Err(format!("invalid local type name {:?}", binding.name));
             }

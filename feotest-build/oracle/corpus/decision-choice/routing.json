@@ -1,0 +1,426 @@
+{
+  "rows": [
+    {
+      "input": "I was charged twice for one invoice.",
+      "gold": "billing",
+      "incumbent": {
+        "request": {
+          "model": "router-a-v1",
+          "state": "I was charged twice for one invoice.",
+          "questions": {
+            "route": {
+              "type": "choice",
+              "instructions": "Choose the team responsible for resolving the ticket.",
+              "criteria": {
+                "billing": "Payments, charges and invoices.",
+                "technical": "Product defects and failed operations.",
+                "account": "Sign-in, credentials and account access."
+              }
+            }
+          }
+        },
+        "response": {
+          "model": "router-a-v1",
+          "answers": {
+            "route": {
+              "type": "choice",
+              "choice": "billing",
+              "confidence": 0.8,
+              "probabilities": {
+                "billing": 0.8,
+                "technical": 0.1,
+                "account": 0.1
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 4
+          }
+        },
+        "canonical": {
+          "answers": {
+            "route": {
+              "status": "selected",
+              "label": "billing",
+              "probabilities": {
+                "billing": 0.8,
+                "technical": 0.1,
+                "account": 0.1
+              }
+            }
+          }
+        },
+        "correct": true
+      },
+      "candidate": {
+        "request": {
+          "model": "router-b-v2",
+          "state": "I was charged twice for one invoice.",
+          "questions": {
+            "route": {
+              "type": "choice",
+              "instructions": "Choose the team responsible for resolving the ticket.",
+              "criteria": {
+                "billing": "Payments, charges and invoices.",
+                "technical": "Product defects and failed operations.",
+                "account": "Sign-in, credentials and account access."
+              }
+            }
+          }
+        },
+        "response": {
+          "model": "router-b-v2",
+          "answers": {
+            "route": {
+              "type": "choice",
+              "choice": "billing",
+              "confidence": 0.7,
+              "probabilities": {
+                "billing": 0.7,
+                "technical": 0.2,
+                "account": 0.1
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 4
+          }
+        },
+        "canonical": {
+          "answers": {
+            "route": {
+              "status": "selected",
+              "label": "billing",
+              "probabilities": {
+                "billing": 0.7,
+                "technical": 0.2,
+                "account": 0.1
+              }
+            }
+          }
+        },
+        "correct": true
+      }
+    },
+    {
+      "input": "My export stops halfway through.",
+      "gold": "technical",
+      "incumbent": {
+        "request": {
+          "model": "router-a-v1",
+          "state": "My export stops halfway through.",
+          "questions": {
+            "route": {
+              "type": "choice",
+              "instructions": "Choose the team responsible for resolving the ticket.",
+              "criteria": {
+                "billing": "Payments, charges and invoices.",
+                "technical": "Product defects and failed operations.",
+                "account": "Sign-in, credentials and account access."
+              }
+            }
+          }
+        },
+        "response": {
+          "model": "router-a-v1",
+          "answers": {
+            "route": {
+              "type": "choice",
+              "choice": "technical",
+              "confidence": 0.7,
+              "probabilities": {
+                "billing": 0.2,
+                "technical": 0.7,
+                "account": 0.1
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 4
+          }
+        },
+        "canonical": {
+          "answers": {
+            "route": {
+              "status": "selected",
+              "label": "technical",
+              "probabilities": {
+                "billing": 0.2,
+                "technical": 0.7,
+                "account": 0.1
+              }
+            }
+          }
+        },
+        "correct": true
+      },
+      "candidate": {
+        "request": {
+          "model": "router-b-v2",
+          "state": "My export stops halfway through.",
+          "questions": {
+            "route": {
+              "type": "choice",
+              "instructions": "Choose the team responsible for resolving the ticket.",
+              "criteria": {
+                "billing": "Payments, charges and invoices.",
+                "technical": "Product defects and failed operations.",
+                "account": "Sign-in, credentials and account access."
+              }
+            }
+          }
+        },
+        "response": {
+          "model": "router-b-v2",
+          "answers": {
+            "route": {
+              "type": "choice",
+              "choice": "technical",
+              "confidence": 0.75,
+              "probabilities": {
+                "billing": 0.15,
+                "technical": 0.75,
+                "account": 0.1
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 4
+          }
+        },
+        "canonical": {
+          "answers": {
+            "route": {
+              "status": "selected",
+              "label": "technical",
+              "probabilities": {
+                "billing": 0.15,
+                "technical": 0.75,
+                "account": 0.1
+              }
+            }
+          }
+        },
+        "correct": true
+      }
+    },
+    {
+      "input": "I lost access after changing my phone.",
+      "gold": "account",
+      "incumbent": {
+        "request": {
+          "model": "router-a-v1",
+          "state": "I lost access after changing my phone.",
+          "questions": {
+            "route": {
+              "type": "choice",
+              "instructions": "Choose the team responsible for resolving the ticket.",
+              "criteria": {
+                "billing": "Payments, charges and invoices.",
+                "technical": "Product defects and failed operations.",
+                "account": "Sign-in, credentials and account access."
+              }
+            }
+          }
+        },
+        "response": {
+          "model": "router-a-v1",
+          "answers": {
+            "route": {
+              "type": "choice",
+              "choice": "technical",
+              "confidence": 0.55,
+              "probabilities": {
+                "billing": 0.1,
+                "technical": 0.55,
+                "account": 0.35
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 4
+          }
+        },
+        "canonical": {
+          "answers": {
+            "route": {
+              "status": "selected",
+              "label": "technical",
+              "probabilities": {
+                "billing": 0.1,
+                "technical": 0.55,
+                "account": 0.35
+              }
+            }
+          }
+        },
+        "correct": false
+      },
+      "candidate": {
+        "request": {
+          "model": "router-b-v2",
+          "state": "I lost access after changing my phone.",
+          "questions": {
+            "route": {
+              "type": "choice",
+              "instructions": "Choose the team responsible for resolving the ticket.",
+              "criteria": {
+                "billing": "Payments, charges and invoices.",
+                "technical": "Product defects and failed operations.",
+                "account": "Sign-in, credentials and account access."
+              }
+            }
+          }
+        },
+        "response": {
+          "model": "router-b-v2",
+          "answers": {
+            "route": {
+              "type": "choice",
+              "choice": "account",
+              "confidence": 0.7,
+              "probabilities": {
+                "billing": 0.1,
+                "technical": 0.2,
+                "account": 0.7
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 4
+          }
+        },
+        "canonical": {
+          "answers": {
+            "route": {
+              "status": "selected",
+              "label": "account",
+              "probabilities": {
+                "billing": 0.1,
+                "technical": 0.2,
+                "account": 0.7
+              }
+            }
+          }
+        },
+        "correct": true
+      }
+    },
+    {
+      "input": "My reset link opens an error page.",
+      "gold": "account",
+      "incumbent": {
+        "request": {
+          "model": "router-a-v1",
+          "state": "My reset link opens an error page.",
+          "questions": {
+            "route": {
+              "type": "choice",
+              "instructions": "Choose the team responsible for resolving the ticket.",
+              "criteria": {
+                "billing": "Payments, charges and invoices.",
+                "technical": "Product defects and failed operations.",
+                "account": "Sign-in, credentials and account access."
+              }
+            }
+          }
+        },
+        "response": {
+          "model": "router-a-v1",
+          "answers": {
+            "route": {
+              "type": "choice",
+              "choice": "account",
+              "confidence": 0.7,
+              "probabilities": {
+                "billing": 0.1,
+                "technical": 0.2,
+                "account": 0.7
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 4
+          }
+        },
+        "canonical": {
+          "answers": {
+            "route": {
+              "status": "selected",
+              "label": "account",
+              "probabilities": {
+                "billing": 0.1,
+                "technical": 0.2,
+                "account": 0.7
+              }
+            }
+          }
+        },
+        "correct": true
+      },
+      "candidate": {
+        "request": {
+          "model": "router-b-v2",
+          "state": "My reset link opens an error page.",
+          "questions": {
+            "route": {
+              "type": "choice",
+              "instructions": "Choose the team responsible for resolving the ticket.",
+              "criteria": {
+                "billing": "Payments, charges and invoices.",
+                "technical": "Product defects and failed operations.",
+                "account": "Sign-in, credentials and account access."
+              }
+            }
+          }
+        },
+        "response": {
+          "model": "router-b-v2",
+          "answers": {
+            "route": {
+              "type": "choice",
+              "choice": "technical",
+              "confidence": 0.45,
+              "probabilities": {
+                "billing": 0.1,
+                "technical": 0.45,
+                "account": 0.45
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 4
+          }
+        },
+        "canonical": {
+          "answers": {
+            "route": {
+              "status": "tie",
+              "label": null,
+              "probabilities": {
+                "billing": 0.1,
+                "technical": 0.45,
+                "account": 0.45
+              }
+            }
+          }
+        },
+        "correct": false
+      }
+    }
+  ],
+  "counts": {
+    "both": 2,
+    "incumbentOnly": 1,
+    "candidateOnly": 1,
+    "neither": 0
+  }
+}

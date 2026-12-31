@@ -39,6 +39,7 @@ webhook = ["dep:ureq"]
 # Enables `LanguageModelJudge`: a judge backed by a language model, reached
 # over HTTP. Pulls in `ureq`; the default build stays free of an HTTP client.
 language-model-judge = ["dep:ureq"]
+decision-model = ["language-model-judge", "dep:bigdecimal", "serde_json/raw_value"]
 
 [dependencies]
 regex = { version = "1", optional = true }

@@ -13,11 +13,15 @@
 //! judged criterion is tested without a model. A judge backed by a language
 //! model is [`LanguageModelJudge`], behind the `language-model-judge` feature.
 
+#[cfg(feature = "decision-model")]
+pub(crate) mod decision_capture;
 mod failure;
 mod fingerprint;
 mod judgement;
 #[cfg(feature = "language-model-judge")]
 mod language_model;
+#[cfg(feature = "decision-model")]
+pub use language_model::{ChoiceConfig, choice_service, deployment_id};
 mod request;
 mod scripted;
 mod stock;

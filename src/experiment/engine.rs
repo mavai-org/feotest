@@ -185,10 +185,22 @@ where
     C::Output: 'static,
 {
     let mut cost = Cost::new(contract.id());
+    sample_with_cost(contract, criteria, input, &mut cost)
+}
+
+pub(super) fn sample_with_cost<C: ServiceContract>(
+    contract: &C,
+    criteria: &Criteria<C::Output>,
+    input: &C::Input,
+    cost: &mut Cost,
+) -> Result<SampleEvaluation, SampleAbort>
+where
+    C::Output: 'static,
+{
     let start = Instant::now();
-    let invoked = contract.invoke(input, &mut cost);
+    let invoked = contract.invoke(input, cost);
     let elapsed = start.elapsed();
-    let service_tokens = cost.into_ledger();
+    let service_tokens = std::mem::take(cost.ledger());
     let output = match invoked {
         Ok(output) => output,
         Err(InvokeError::Defect(defect)) => return Err(SampleAbort::Service(defect)),
@@ -379,21 +391,43 @@ impl ExecutionEngine {
     where
         F: FnMut(&I) -> Result<SampleEvaluation, SampleAbort>,
     {
+        Self::run_positioned(
+            config,
+            inputs,
+            token_recorder,
+            run_budget,
+            judge_budgets,
+            |_, input| sample(input),
+        )
+    }
+
+    pub(super) fn run_positioned<I, F>(
+        config: &ExecutionConfig,
+        inputs: &[I],
+        token_recorder: &TokenRecorder,
+        run_budget: Option<&RunBudget>,
+        judge_budgets: &[JudgeLimit],
+        mut sample: F,
+    ) -> Result<ContractExecutionResult, StoppedRun>
+    where
+        F: FnMut(Option<TrialPosition>, &I) -> Result<SampleEvaluation, SampleAbort>,
+    {
         assert!(!inputs.is_empty(), "inputs must not be empty");
         let input_count = u32::try_from(inputs.len()).expect("the input count fits in u32");
 
         for i in 0..config.warmup() {
             let input = &inputs[i as usize % inputs.len()];
-            let warmup = invoke_sample(&mut sample, input).map_err(|abort| {
-                RunProgress::default().stopped(
-                    config,
-                    token_recorder,
-                    run_budget,
-                    Instant::now(),
-                    abort,
-                    None,
-                )
-            })?;
+            let warmup =
+                invoke_sample(&mut |input| sample(None, input), input).map_err(|abort| {
+                    RunProgress::default().stopped(
+                        config,
+                        token_recorder,
+                        run_budget,
+                        Instant::now(),
+                        abort,
+                        None,
+                    )
+                })?;
             token_recorder.record(warmup.service_tokens.total());
         }
 
@@ -417,7 +451,10 @@ impl ExecutionEngine {
                 trial: i,
                 input_index: i % input_count,
             };
-            let evaluation = match invoke_sample(&mut sample, &inputs[i as usize % inputs.len()]) {
+            let evaluation = match invoke_sample(
+                &mut |input| sample(Some(position), input),
+                &inputs[i as usize % inputs.len()],
+            ) {
                 Ok(evaluation) => evaluation,
                 Err(abort) => {
                     return Err(progress.stopped(

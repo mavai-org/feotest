@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "shopping-intent"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+development = []
+
+[dependencies]
+serde_json = "1"
+feotest = { path = "../..", features = ["decision-model", "declarative-json"] }
+
+[build-dependencies]
+feotest-build = { path = "../../feotest-build" }

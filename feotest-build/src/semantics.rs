@@ -76,7 +76,10 @@ pub fn services(data: &Value, symbols: &Symbols<'_>) -> Result {
         .flat_map(|m| m.values())
     {
         let kind = service["type"].as_str().expect("validated type");
-        if !matches!(kind, "language-model" | "language-model-judge") {
+        if !matches!(
+            kind,
+            "language-model" | "language-model-judge" | "decision-model"
+        ) {
             symbols.resolve("type", kind)?;
         }
         let baseline = overlay(&service["configuration"], &Value::Null);
