@@ -153,6 +153,10 @@ pub struct ExplorationStatisticsBlock {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExplorationCriterionBlock {
+    /// Bounded choice evidence in declared check order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge_evidence: Option<serde_yaml::Value>,
+
     /// Per-input check counts and the criterion's verbatim optional allowance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standings: Option<serde_yaml::Value>,
@@ -366,7 +370,11 @@ pub(crate) fn build_criteria_blocks(
                 (
                     keys::bounded_identity(counts.criterion()),
                     ExplorationCriterionBlock {
-                        observed_pass_rate: round4(counts.pass_rate().unwrap_or(0.0)),
+                        observed_pass_rate: round4(if counts.trials() == 0 {
+                            0.0
+                        } else {
+                            f64::from(counts.pass()) / f64::from(counts.trials())
+                        }),
                         pass: counts.pass(),
                         fail: counts.fail(),
                         undecided: counts.undecided(),
@@ -376,6 +384,7 @@ pub(crate) fn build_criteria_blocks(
                             counts.evidence.indexed_failures()
                         },
                         standings: counts.evidence.standings(),
+                        judge_evidence: counts.choice_evidence(),
                     },
                 )
             })

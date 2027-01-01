@@ -53,9 +53,14 @@ impl VerdictXmlWriter {
 
         writeln!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>").unwrap();
         write!(xml, "<verdict-record xmlns=\"{NAMESPACE}\"").unwrap();
-        let version = if record
-            .functional_assessment()
-            .criteria()
+        let criteria = record.functional_assessment().criteria();
+        let version = if criteria
+            .iter()
+            .flat_map(crate::verdict::CriterionRow::judges)
+            .any(|judge| !judge.choice_checks.is_empty())
+        {
+            "1.15"
+        } else if criteria
             .iter()
             .any(|r| r.origin().is_some() || r.contract_ref().is_some())
         {
@@ -748,6 +753,7 @@ fn write_judge(w: &mut String, judge: &JudgeActivity) {
     if judge.undelivered_by_cause().is_empty()
         && judge.errors().is_empty()
         && judge.failed_trials().is_empty()
+        && judge.choice_checks.is_empty()
     {
         writeln!(w, "/>").unwrap();
         return;
@@ -783,7 +789,54 @@ fn write_judge(w: &mut String, judge: &JudgeActivity) {
         .unwrap();
         writeln!(w, "        </failed-trial>").unwrap();
     }
+    write_choice_checks(w, judge);
     writeln!(w, "      </judge>").unwrap();
+}
+
+fn write_choice_checks(w: &mut String, judge: &JudgeActivity) {
+    for check in &judge.choice_checks {
+        writeln!(
+            w,
+            r#"        <choice-check check-index="{}" total="{}">"#,
+            check.check_index, check.total
+        )
+        .unwrap();
+        for (cause, count) in &check.counts {
+            writeln!(
+                w,
+                r#"          <count cause="{}" trials="{count}"/>"#,
+                escape_attr(cause)
+            )
+            .unwrap();
+        }
+        for example in &check.examples {
+            writeln!(
+                w,
+                r#"          <example trial="{}" input-index="{}">"#,
+                example.trial, example.input_index
+            )
+            .unwrap();
+            let evidence = &example.evidence;
+            if let (Some(label), Some(probability)) = (&evidence.label, &evidence.probability) {
+                writeln!(
+                    w,
+                    r#"            <selected label="{}" probability="{}"/>"#,
+                    escape_attr(label),
+                    escape_attr(probability)
+                )
+                .unwrap();
+            } else {
+                writeln!(
+                    w,
+                    "            <undecided>{}</undecided>",
+                    escape_text(&evidence.cause)
+                )
+                .unwrap();
+            }
+            writeln!(w, "          </example>").unwrap();
+        }
+        writeln!(w, "        </choice-check>").unwrap();
+    }
 }
 
 /// The `<verdict>`: the overall test verdict over the enforced dimensions

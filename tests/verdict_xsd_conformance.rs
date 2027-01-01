@@ -60,6 +60,10 @@ const XSD: &str = concat!(
 /// Validates a record against the published schema, returning the record's
 /// XML; skips the schema check when `xmllint` is not installed.
 fn assert_validates(record: &VerdictRecord) -> String {
+    assert_validates_against(record, XSD)
+}
+
+fn assert_validates_against(record: &VerdictRecord, schema: &str) -> String {
     let record_xml = VerdictXmlWriter::write_record(record, Some("2026-09-28T00:00:00Z"));
     let xml = VerdictXmlWriter::wrap_suite(
         std::slice::from_ref(&record_xml),
@@ -70,7 +74,7 @@ fn assert_validates(record: &VerdictRecord) -> String {
     xml_file.write_all(xml.as_bytes()).unwrap();
 
     let output = match Command::new("xmllint")
-        .args(["--noout", "--schema", XSD])
+        .args(["--noout", "--schema", schema])
         .arg(xml_file.path())
         .output()
     {
@@ -1014,4 +1018,118 @@ fn fractional_slack_and_distinct_same_named_checks_survive_verdict_emission() {
         rows.iter()
             .any(|r| r.contains("provenance=\"input\"") && r.contains("optional=\"true\""))
     );
+}
+
+/// A local choice judge returning the population from the family interchange example.
+struct MuseumChoice(AtomicU32);
+
+impl Judge for MuseumChoice {
+    fn name(&self) -> &'static str {
+        "reference-checker"
+    }
+
+    fn fingerprint(&self) -> &'static str {
+        "de48a6171b20"
+    }
+
+    fn is_choice(&self) -> bool {
+        true
+    }
+
+    fn judge(&self, _: &JudgeRequest, _: &mut TokenLedger) -> Result<Judged, JudgeFailure> {
+        use feotest::judging::{ChoiceJudgement, ChoiceLabel};
+        let choice = match self.0.fetch_add(1, Ordering::Relaxed) {
+            1 => ChoiceJudgement::Selected {
+                label: ChoiceLabel::Fail,
+                probability: "0.8".into(),
+            },
+            2 => ChoiceJudgement::Tie,
+            _ => ChoiceJudgement::Selected {
+                label: ChoiceLabel::Pass,
+                probability: "0.40000000000000000001".into(),
+            },
+        };
+        Ok(Judgement::Choice(choice).into())
+    }
+}
+
+struct MuseumDesk;
+
+impl ServiceContract for MuseumDesk {
+    type Input = String;
+    type Output = String;
+
+    fn id(&self) -> &'static str {
+        "museum-desk"
+    }
+
+    fn invoke(
+        &self,
+        _: &String,
+        _: &mut feotest::controls::Cost,
+    ) -> Result<String, feotest::model::InvokeError> {
+        Ok("We close at six".into())
+    }
+
+    fn judged_input(&self, input: &String) -> Option<String> {
+        Some(input.clone())
+    }
+
+    fn criteria(&self) -> Criteria<String> {
+        Criteria::of([Criterion::meeting()
+            .pass_rate(0.5)
+            .name("agrees")
+            .satisfies("nonblank", |response: &String| {
+                if response.is_empty() {
+                    Err(ContractViolation::new("nonblank", "empty"))
+                } else {
+                    Ok(())
+                }
+            })
+            .judged_by(Arc::new(MuseumChoice(AtomicU32::new(0))))
+            .build()])
+    }
+}
+
+#[test]
+fn choice_evidence_counts_all_trials_and_keeps_three_examples_in_schema_1_15() {
+    let result = ProbabilisticTest::for_contract(MuseumDesk)
+        .inputs(&["Closing time?".to_owned(), "When?".to_owned()])
+        .samples(10)
+        .disable_early_termination()
+        .run();
+    let xml = assert_validates_against(
+        result.verdict_record(),
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/conformance/interchange/verdict-1.15.xsd"
+        ),
+    );
+    assert!(xml.contains(r#"version="1.15""#));
+    assert!(xml.contains(r#"<choice-check check-index="1" total="10">"#));
+    for (cause, trials) in [("pass", 8), ("fail", 1), ("tie", 1)] {
+        assert!(xml.contains(&format!(r#"<count cause="{cause}" trials="{trials}"/>"#)));
+    }
+    assert_eq!(xml.matches("<example ").count(), 3);
+    assert!(xml.contains(r#"<example trial="2" input-index="1">"#));
+    assert!(xml.contains(r#"<selected label="fail" probability="0.8"/>"#));
+    assert!(xml.contains(r#"<selected label="pass" probability="0.40000000000000000001"/>"#));
+    assert!(xml.contains("<undecided>tie</undecided>"));
+    assert!(!xml.contains("<reasoning>"));
+}
+
+#[test]
+fn signed_measure_and_verdict_preserve_the_near_tie_probability() {
+    let dir = tempfile::tempdir().unwrap();
+    let outcome = MeasureExperiment::builder()
+        .service_contract_id("museum-desk")
+        .service_contract(|| MuseumDesk)
+        .inputs(&["Closing time?".to_owned()])
+        .samples(10)
+        .baseline_dir(dir.path())
+        .build()
+        .run();
+    let yaml = std::fs::read_to_string(outcome.spec_path().unwrap()).unwrap();
+    assert!(yaml.contains("probability: 0.40000000000000000001\n"));
+    feotest::spec::BaselineSpec::from_yaml(&yaml).unwrap();
 }

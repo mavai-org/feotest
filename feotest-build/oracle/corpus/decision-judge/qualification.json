@@ -1,0 +1,45 @@
+{
+  "format": "mavai-contract/1",
+  "contract": "qualify-reference-checker",
+  "service": "reference-checker",
+  "transforms": {
+    "answer": "json"
+  },
+  "criteria": [
+    {
+      "name": "agrees-with-human",
+      "postconditions": [
+        {
+          "in": "answer",
+          "path": "$.answers.agreement.status",
+          "equals": "selected"
+        },
+        {
+          "in": "answer",
+          "path": "$.answers.agreement.label",
+          "equals": {
+            "from-input": "gold"
+          }
+        }
+      ]
+    }
+  ],
+  "inputs": [
+    {
+      "input": "Wann schließt das Café?",
+      "response": "Heute um \"sechs\".\nÀ bientôt!",
+      "rubric": "18:00",
+      "values": {
+        "gold": "pass"
+      }
+    },
+    {
+      "input": "Open on Monday?",
+      "response": "Every Monday.",
+      "rubric": "Closed on Mondays.",
+      "values": {
+        "gold": "fail"
+      }
+    }
+  ]
+}

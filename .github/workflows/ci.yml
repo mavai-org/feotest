@@ -40,10 +40,16 @@ jobs:
           cargo test --locked --features language-model-judge --lib released_server::
 
       - name: Verify the System One wire oracle
-        run: cargo test --locked --features decision-model --lib matches_every_system_one_wire_vector
+        run: >-
+          cargo test --locked --features decision-model --lib language_model::decision::
 
       - name: Compile YAML judges and verify requests on loopback
         run: cargo test --locked --manifest-path feotest-build/tests/judges/Cargo.toml
+
+      - name: Verify native and compiled choice judges against the released server
+        run: |
+          cargo install --locked --version '=0.2.0' mavai-mock-lm
+          python3 scripts/check-choice-judges.py
 
       - name: Run the declarative health-advisor example on loopback
         run: cargo test --locked --manifest-path examples/health-advisor/Cargo.toml --test offline

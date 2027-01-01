@@ -10,6 +10,8 @@ use super::{DeliveryCause, Undelivered};
 /// explanation; a failure and a cannot-judge always state why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Judgement {
+    /// A categorical observation from a decision model.
+    Choice(ChoiceJudgement),
     /// The response has the property the judge was asked about.
     Pass {
         /// Why, when the judge said.
@@ -26,6 +28,64 @@ pub enum Judgement {
         /// Why.
         explanation: String,
     },
+}
+
+/// Bounded evidence from one choice decision. Decimal probabilities retain wire precision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChoiceJudgement {
+    /// A unique maximum among the three declared labels.
+    Selected {
+        /// The selected verdict.
+        label: ChoiceLabel,
+        /// The exact JSON number from the response.
+        probability: String,
+    },
+    /// Several labels shared the maximum.
+    Tie,
+    /// Explicit abstention at the canonical adapter boundary.
+    Abstained,
+}
+
+/// Labels admitted for a decision model acting as a judge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceLabel {
+    /// Agreement.
+    Pass,
+    /// Disagreement.
+    Fail,
+    /// Insufficient evidence.
+    CannotJudge,
+}
+impl ChoiceJudgement {
+    /// The selection outcome.
+    #[must_use]
+    pub const fn cause(&self) -> &'static str {
+        match self {
+            Self::Selected { .. } => "selected",
+            Self::Tie => "tie",
+            Self::Abstained => "abstained",
+        }
+    }
+    /// The selected verdict, if one exists.
+    #[must_use]
+    pub const fn label(&self) -> Option<&'static str> {
+        match self {
+            Self::Selected { label, .. } => Some(match label {
+                ChoiceLabel::Pass => "pass",
+                ChoiceLabel::Fail => "fail",
+                ChoiceLabel::CannotJudge => "cannot-judge",
+            }),
+            Self::Tie | Self::Abstained => None,
+        }
+    }
+    /// The exact probability supplied for the selected label.
+    #[must_use]
+    pub fn probability(&self) -> Option<&str> {
+        match self {
+            Self::Selected { probability, .. } => Some(probability),
+            _ => None,
+        }
+    }
 }
 
 impl Judgement {
@@ -63,6 +123,7 @@ impl Judgement {
     #[must_use]
     pub fn explanation(&self) -> Option<&str> {
         match self {
+            Self::Choice(_) => None,
             Self::Pass { explanation } => explanation.as_deref(),
             Self::Fail { explanation } | Self::CannotJudge { explanation } => Some(explanation),
         }
@@ -90,6 +151,10 @@ impl Judgement {
     #[must_use]
     pub const fn verdict(&self) -> &'static str {
         match self {
+            Self::Choice(c) => match c.label() {
+                Some(label) => label,
+                None => "cannot-judge",
+            },
             Self::Pass { .. } => "pass",
             Self::Fail { .. } => "fail",
             Self::CannotJudge { .. } => "cannot-judge",

@@ -147,6 +147,11 @@ impl Evidence {
                 JudgeCheckOutcome::Skipped if judge.selection_failed => CheckState::Failed,
                 JudgeCheckOutcome::Skipped => CheckState::Skipped,
                 JudgeCheckOutcome::Undelivered(_) => CheckState::Undelivered,
+                JudgeCheckOutcome::Judged(j @ Judgement::Choice(_)) => match j.verdict() {
+                    "pass" => CheckState::Passed,
+                    "fail" => CheckState::Failed,
+                    _ => CheckState::CannotJudge,
+                },
                 JudgeCheckOutcome::Judged(Judgement::Pass { .. }) => CheckState::Passed,
                 JudgeCheckOutcome::Judged(Judgement::Fail { .. }) => CheckState::Failed,
                 JudgeCheckOutcome::Judged(Judgement::CannotJudge { .. }) => CheckState::CannotJudge,

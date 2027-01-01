@@ -7,7 +7,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-feotest = { path = "../../..", features = ["language-model-judge", "declarative-json"] }
+feotest = { path = "../../..", features = ["decision-model", "declarative-json"] }
 serde_json = "1"
 
 [dev-dependencies]
@@ -15,4 +15,5 @@ mavai-mock-lm = "=0.1.0"
 ureq = { version = "2", features = ["json"] }
 
 [build-dependencies]
+serde_json = "1"
 feotest-build = { path = "../.." }

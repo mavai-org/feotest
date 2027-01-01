@@ -38,6 +38,7 @@
 
 mod builder;
 mod checks;
+pub(crate) mod choice_evidence;
 mod counts;
 mod criterion;
 pub(crate) mod evidence;
@@ -211,9 +212,10 @@ impl<O: 'static> Criteria<O> {
                     .judges()
                     .iter()
                     .zip(&criterion.judge_policies)
-                    .filter(|(_, p)| p.applies(Some(input)))
-                    .map(|(judge, p)| {
+                    .filter(|(_, (_, p))| p.applies(Some(input)))
+                    .map(|(judge, (index, p))| {
                         let mut row = checks::skipped(judge.as_ref());
+                        row.check_index = *index;
                         row.identity = p.identity(judge.name().into());
                         row
                     })

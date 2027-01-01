@@ -244,7 +244,9 @@ pub fn select(
                 hard_gate_keys.iter().all(|key| {
                     let test_val = test_profile.get(key).unwrap_or("");
                     let baseline_val = c.spec.covariates.get(*key).map_or("", String::as_str);
-                    match_covariate(key, baseline_val, test_val) == MatchResult::Conforms
+                    !(key.starts_with(JUDGE_COVARIATE_PREFIX)
+                        && (baseline_val == "unresolved" || test_val == "unresolved"))
+                        && match_covariate(key, baseline_val, test_val) == MatchResult::Conforms
                 })
             })
             .collect()

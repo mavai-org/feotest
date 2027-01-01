@@ -12,6 +12,10 @@ pub(super) fn numeric_builder(
     definition: &Definition,
     numeric: Option<&str>,
 ) -> Result<Expr, Diagnostic> {
+    if definition.kind == "decision-model" {
+        let choice = super::experiments::decision(name, &definition.configuration, numeric)?;
+        return Ok(super::experiments::decision_judge_builder(&choice));
+    }
     if definition.kind != "language-model-judge" {
         return Err(Diagnostic::Services(format!(
             "{name}: expected a language-model-judge"

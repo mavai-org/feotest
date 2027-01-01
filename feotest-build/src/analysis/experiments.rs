@@ -152,6 +152,18 @@ pub(super) fn resolve(
 }
 
 impl Plan {
+    pub(super) fn qualify(&mut self, baseline: &mut Resolved) {
+        for service in std::iter::once(baseline)
+            .chain(self.explore.iter_mut().map(|p| &mut p.service))
+            .chain(self.optimize.iter_mut().map(|s| &mut s.service))
+        {
+            let builder = decision_judge_builder(service);
+            service.path = parse_quote!(::feotest::judging::ChoiceJudge::calibration);
+            service.arguments = Some(vec![builder]);
+            service.signature = Signature::Exchange;
+        }
+    }
+
     pub fn bind(
         definitions: &Services,
         name: &str,
@@ -470,7 +482,21 @@ fn explorations(
     Ok(points_out)
 }
 
-fn decision(
+pub(super) fn decision_judge_builder(service: &Resolved) -> Expr {
+    let name = &service.name;
+    let config = &service.arguments.as_ref().expect("compiled choice")[0];
+    let pacing: u64 = service
+        .factors
+        .iter()
+        .find(|(k, _)| k == "pacing-ms")
+        .expect("resolved pacing")
+        .1
+        .parse()
+        .expect("integer duration");
+    parse_quote!(::feotest::judging::ChoiceJudge::new(#name,#config,#pacing).expect(concat!("cannot configure choice judge ",#name)))
+}
+
+pub(super) fn decision(
     name: &str,
     cfg: &serde_yaml::Value,
     numeric: Option<&str>,

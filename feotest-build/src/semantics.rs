@@ -179,7 +179,9 @@ fn judge(form: &Value, services: &Value, media: bool) -> Result {
     let definition = services["services"]
         .get(name)
         .ok_or_else(|| format!("judge-undeclared: {name}"))?;
-    if definition["type"] != "language-model-judge" {
+    if definition["type"] == "decision-model" {
+        crate::grammar::decision_judge(definition)?;
+    } else if definition["type"] != "language-model-judge" {
         return Err(format!("judge-wrong-type: {name}"));
     }
     if media {
@@ -384,7 +386,9 @@ pub fn contract(data: &Value, paired: Option<&Value>, symbols: &Symbols<'_>) -> 
             if under_test == "language-model-judge" && !exchange {
                 return Err("judge-under-test-input-shape".into());
             }
-            if under_test != "language-model-judge" && exchange {
+            if under_test == "decision-model" && exchange {
+                crate::grammar::decision_judge(&s["services"][data["service"].as_str().unwrap()])?;
+            } else if under_test != "language-model-judge" && exchange {
                 return Err("judged-exchange-without-judge".into());
             }
         }

@@ -21,7 +21,7 @@ mod judgement;
 #[cfg(feature = "language-model-judge")]
 mod language_model;
 #[cfg(feature = "decision-model")]
-pub use language_model::{ChoiceConfig, choice_service, deployment_id};
+pub use language_model::{ChoiceConfig, ChoiceJudge, choice_service, deployment_id};
 mod request;
 mod scripted;
 mod stock;
@@ -30,7 +30,7 @@ use crate::controls::TokenLedger;
 
 pub use failure::{DeliveryCause, JudgeDefect, JudgeFailure, Undelivered};
 pub use fingerprint::{canonical_text, fingerprint_of};
-pub use judgement::{Judged, Judgement};
+pub use judgement::{ChoiceJudgement, ChoiceLabel, Judged, Judgement};
 #[cfg(feature = "language-model-judge")]
 pub use language_model::{
     JudgeConfigurationError, LanguageModelJudge, LanguageModelJudgeBuilder, Prompt, Provider,
@@ -77,6 +77,17 @@ pub trait Judge: Send + Sync {
 
     /// What identifies this judge's judgements: the value of that covariate.
     fn fingerprint(&self) -> &str;
+
+    /// Whether this judge produces categorical choice evidence.
+    fn is_choice(&self) -> bool {
+        false
+    }
+
+    /// Public deployment binding used when selecting a previously measured baseline.
+    fn decision_binding(&self) -> Option<serde_json::Value> {
+        self.is_choice()
+            .then(|| serde_json::json!({"state":"unresolved"}))
+    }
 
     /// Whether the judge reads a rubric. Known for a judge on a stock
     /// instruction or on a request template; [`RubricUse::Unstated`]

@@ -1,0 +1,33 @@
+{
+  "tickets": [
+    "pass",
+    "fail",
+    "tie",
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+  ],
+  "counts": {
+    "passed": 8,
+    "failed": 1,
+    "undecided": 1
+  },
+  "upstream": "judged_criterion_verdict",
+  "rules": [
+    "compliance_undecided_both_pass",
+    "compliance_undecided_both_fail",
+    "compliance_undecided_disagree_inconclusive",
+    "regression_extremes_agree_pass",
+    "regression_extremes_agree_fail",
+    "regression_extremes_disagree_inconclusive",
+    "trial_definite_fail_skips_later_judge",
+    "trial_undecided_then_definite_fail",
+    "trial_second_judge_skipped_after_first_fails",
+    "trial_optional_failure_within_slack",
+    "trial_optional_failures_beyond_slack"
+  ]
+}

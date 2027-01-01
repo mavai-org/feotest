@@ -662,7 +662,7 @@ struct Described {
     deterministic: Vec<(Identity, CheckPolicy)>,
     names: Vec<String>,
     judges: Vec<Arc<dyn Judge>>,
-    judge_policies: Vec<CheckPolicy>,
+    judge_policies: Vec<(usize, CheckPolicy)>,
     reads_input: bool,
 }
 
@@ -683,7 +683,8 @@ impl Described {
             }
             if let Some(judge) = check.judge() {
                 self.judges.push(judge.clone());
-                self.judge_policies.push(check.policy());
+                self.judge_policies
+                    .push((self.names.len() - 1, check.policy()));
             }
             self.reads_input |= check.reads_input();
         }

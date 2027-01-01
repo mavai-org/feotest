@@ -547,6 +547,7 @@
           "properties": {
             "input": {"type": "string"},
             "response": {"type": "string"},
+            "values": {"type": "object", "propertyNames": {"minLength": 1}},
             "rubric": {"type": "string"},
             "expected": {
               "oneOf": [

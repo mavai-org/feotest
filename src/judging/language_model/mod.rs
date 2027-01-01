@@ -11,7 +11,7 @@
 #[cfg(feature = "decision-model")]
 mod decision;
 #[cfg(feature = "decision-model")]
-pub use decision::{ChoiceConfig, choice_service, deployment_id};
+pub use decision::{ChoiceConfig, ChoiceJudge, choice_service, deployment_id};
 mod builder;
 mod judge;
 mod provider;
