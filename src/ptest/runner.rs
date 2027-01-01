@@ -345,7 +345,7 @@ where
     );
     let mut bindings = judges.bindings.clone();
     bindings.extend(contract.subject_decision_binding());
-    let pre_resolved_spec = baseline.pre_resolved_spec;
+    let mut pre_resolved_spec = baseline.pre_resolved_spec;
     let spec_resolver = if baseline.spec_resolver.is_some() || pre_resolved_spec.is_some() {
         let identity = contract
             .baseline_inputs_identity(inputs)
@@ -367,13 +367,17 @@ where
                 bindings,
             );
         if let Some(spec) = &pre_resolved_spec {
-            resolver
-                .check(contract.id(), spec, &[])
-                .unwrap_or_else(|reason| {
-                    panic!(
-                        "baseline contract, service or input corpus differs from this run: {reason}"
-                    )
-                });
+            match resolver.check(contract.id(), spec, &[]) {
+                Ok(()) => {}
+                // As in directory discovery, discard the entire incompatible record.
+                // Only independently specified criteria may run without its evidence.
+                Err("assessment-mismatch") if criteria.is_empirical_opportunistic() => {
+                    pre_resolved_spec = None;
+                }
+                Err(reason) => panic!(
+                    "baseline contract, service or input corpus differs from this run: {reason}"
+                ),
+            }
             None
         } else {
             Some(resolver)

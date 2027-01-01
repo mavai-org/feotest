@@ -356,6 +356,7 @@ dependencies = [
  "granit-parser",
  "include_dir",
  "inventory",
+ "jsonschema",
  "num-bigint",
  "regex",
  "ryu-js",

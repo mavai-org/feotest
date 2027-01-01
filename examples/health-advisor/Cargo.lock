@@ -349,6 +349,7 @@ dependencies = [
  "granit-parser",
  "include_dir",
  "inventory",
+ "jsonschema",
  "num-bigint",
  "ryu-js",
  "serde",

@@ -246,6 +246,10 @@ pub fn verify_sizing(dir: &Path) {
             };
             let verdict = result.verdict_record();
             assert!(verdict.baseline_provenance().is_none());
+            assert!(verdict.warnings().iter().any(|warning| {
+                warning.code() == "EMPIRICAL_CRITERION_SKIPPED"
+                    && warning.message().contains("measured")
+            }));
             let rows = verdict.functional_assessment().criteria();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].name(), "hours");

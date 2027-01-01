@@ -108,6 +108,10 @@ impl<O: 'static> Criteria<O> {
         self
     }
 
+    pub(crate) const fn is_empirical_opportunistic(&self) -> bool {
+        self.opportunistic_empirical
+    }
+
     pub(crate) fn admit_empirical(
         &mut self,
         measured: impl Fn(&str) -> bool,
