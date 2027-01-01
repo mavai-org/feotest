@@ -1,0 +1,52 @@
+schemaVersion: future
+serviceName: echo
+serviceContractId: elsewhere
+inputsIdentity: b7d41f0c9a2e
+generatedAt: '2027-01-01T00:00:00Z'
+confidenceLevel: 0.95
+covariateProfile:
+  judge:mentions-aspirin: 114b34fa
+  judge:approves: 823b2dc1
+execution:
+  samplesExecuted: 3
+  samplesPlanned: 3
+  terminationReason: COMPLETED
+criteria:
+  advice:
+    mode: inferential
+    procedure: REGRESSION
+    trials: 3
+    successes: 3
+    observedPassRate: 1.0
+    wilsonLowerBound: 0.5258
+  fixed:
+    mode: inferential
+    procedure: REGRESSION
+    trials: 3
+    successes: 3
+    observedPassRate: 1.0
+    wilsonLowerBound: 0.5258
+judgeBindings:
+  version: check-judge/1
+  sites:
+  - criterion: advice
+    slot: 0
+    optional: false
+    judge: mentions-aspirin
+    fingerprint: 114b34fa
+  - criterion: advice
+    slot: 1
+    optional: false
+    judge: approves
+    fingerprint: 823b2dc1
+  - criterion: fixed
+    slot: 0
+    optional: false
+    judge: mentions-aspirin
+    fingerprint: 114b34fa
+  - criterion: fixed
+    slot: 1
+    optional: false
+    judge: approves
+    fingerprint: 823b2dc1
+contentFingerprint: sha256:7cd668a7f83fd14e8f6ae4e6b6cd84f28556f9f90da53eb827e102e3fdd0aaff

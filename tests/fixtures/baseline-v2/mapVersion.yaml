@@ -1,0 +1,35 @@
+schemaVersion: {}
+serviceName: echo
+serviceContractId: advice
+inputsIdentity: b7d41f0c9a2e
+generatedAt: '2027-01-01T00:00:00Z'
+confidenceLevel: 0.95
+covariateProfile:
+  judge:safety: aaaaaaaaaaa1
+  judge:clarity: bbbbbbbbbbb2
+execution:
+  samplesExecuted: 3
+  samplesPlanned: 3
+  terminationReason: COMPLETED
+criteria:
+  advice:
+    mode: inferential
+    procedure: REGRESSION
+    trials: 3
+    successes: 3
+    observedPassRate: 1.0
+    wilsonLowerBound: 0.5258
+judgeBindings:
+  version: check-judge/1
+  sites:
+  - criterion: advice
+    slot: 0
+    optional: false
+    judge: safety
+    fingerprint: aaaaaaaaaaa1
+  - criterion: advice
+    slot: 1
+    optional: false
+    judge: clarity
+    fingerprint: bbbbbbbbbbb2
+contentFingerprint: sha256:edcf41513de1159cae5da92259acfde1f761d60f5dd858bdf5b3c7fd6161e99c

@@ -37,15 +37,19 @@ pub struct DefaultEmbeddedRegistry;
 
 impl EmbeddedBaselineLookup for DefaultEmbeddedRegistry {
     fn lookup(&self, query: &BaselineQuery<'_>) -> Option<BaselineSpec> {
-        // Unbound sentinels retain their historical name-based fallback.
-        for entry in registered_embedded_baselines() {
-            if entry.spec_name == query.spec_name && entry.method_name == query.method_name {
-                let spec = BaselineSpec::from_yaml(entry.yaml).ok()?;
-                if query.covariate_profile.matches_assessment(&spec.covariates) {
-                    return Some(spec);
-                }
-            }
-        }
-        None
+        self.lookup_matching(query, &mut |spec| query.historical(spec))
+    }
+
+    fn lookup_matching(
+        &self,
+        query: &BaselineQuery<'_>,
+        accepts: &mut dyn FnMut(&BaselineSpec) -> bool,
+    ) -> Option<BaselineSpec> {
+        registered_embedded_baselines()
+            .filter(|entry| {
+                entry.spec_name == query.spec_name && entry.method_name == query.method_name
+            })
+            .filter_map(|entry| BaselineSpec::from_yaml(entry.yaml).ok())
+            .find(accepts)
     }
 }

@@ -643,7 +643,7 @@ fn measured_baselines_validate_and_resolve_by_their_contents_and_input_corpus() 
     let baseline = first.spec();
     let path = first.spec_path().unwrap();
     let yaml = std::fs::read_to_string(path).unwrap();
-    assert_validates("mavai-baseline-1.schema.json", &yaml);
+    assert_validates("mavai-baseline-2.schema.json", &yaml);
     let doc = as_json(&yaml);
     assert_eq!(doc["criteria"]["well-formed"]["trials"], 30);
     assert_eq!(doc["latency"]["contributingSamples"], 15);

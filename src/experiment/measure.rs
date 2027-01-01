@@ -240,12 +240,24 @@ where
         if let Some(pacing) = self.config.pacing_config() {
             config = ExecutionConfig::set_pacing(config, pacing.clone());
         }
-        let inputs_identity = crate::spec::identity::corpus(&service_contract, self.inputs);
+        let inputs_identity = service_contract.baseline_inputs_identity(self.inputs);
         assert!(
             self.spec_resolver.is_none() || inputs_identity.is_some(),
             "persisted baselines require baseline_input_key for structured inputs"
         );
         let criteria = service_contract.criteria();
+        let (keys, profile) = measurement_profile(
+            &service_contract,
+            self.covariate_keys,
+            self.covariate_profile,
+        );
+        let judges = JudgeIdentity::of(&criteria);
+        let assignments = criteria.judge_bindings(
+            self.inputs,
+            profile
+                .get(crate::spec::ASSESSMENT_KEY)
+                .is_some_and(|value| !value.is_empty()),
+        );
         require_judged_input(&service_contract, &criteria, self.inputs);
         if require_normative {
             require_normative_criterion(&criteria);
@@ -282,10 +294,9 @@ where
             confidence,
         );
 
-        // Each judge the criteria name is a configuration covariate of the
-        // baseline, with its full configuration recorded as provenance.
-        let judges = JudgeIdentity::of(&criteria);
         let mut spec = spec;
+        spec.schema_version = BaselineSpec::V2.into();
+        spec.judge_bindings = Some(assignments);
         spec.inputs = crate::spec::common::inputs(&service_contract, self.inputs);
         spec.inputs_identity = inputs_identity.unwrap_or_default();
         service_contract
@@ -294,11 +305,6 @@ where
         add_criterion_evidence(&mut spec, &service_contract, &judges, &criteria, &result);
         spec.provenance.extend(service_contract.baseline_factors());
         spec.provenance.extend(judges.provenance().iter().cloned());
-        let (keys, profile) = measurement_profile(
-            &service_contract,
-            self.covariate_keys,
-            self.covariate_profile,
-        );
         let cov_keys: Vec<_> = keys
             .iter()
             .map(String::as_str)

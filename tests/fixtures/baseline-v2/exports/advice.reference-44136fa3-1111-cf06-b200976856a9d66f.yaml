@@ -1,0 +1,13 @@
+schemaVersion: "mavai-baseline-2"
+serviceContractId: "advice"
+serviceName: "advice"
+judgeBindings: {"version":"check-judge/1","sites":[{"criterion":"advice","slot":0,"optional":false,"judge":"safety","fingerprint":"aaaaaaaaaaa1"},{"criterion":"advice","slot":1,"optional":false,"judge":"clarity","fingerprint":"bbbbbbbbbbb2"}]}
+factorRecord: {"methodName":"reference","factorsFingerprint":"44136fa3"}
+generatedAt: "2027-01-01T16:37:11.519298Z"
+confidenceLevel: 0.95
+inputsIdentity: "sha256:1ef44c62b760e241638315d4abbdbaccd1f88669d76117a124cf12e4ccbee2c8"
+covariateProfile: {"judge:safety":"aaaaaaaaaaa1","judge:clarity":"bbbbbbbbbbb2"}
+execution: {"terminationReason":"COMPLETED","samplesPlanned":100,"samplesExecuted":100}
+criteria: {"advice":{"trials":100,"successes":100,"mode":"inferential","procedure":"REGRESSION","observedPassRate":1.0,"wilsonLowerBound":0.9736572792168257,"standings":{"rows":[{"inputIndex":0,"check":"judged by clarity","optional":false,"passed":100,"failed":0,"skipped":0,"observedFraction":1.0},{"inputIndex":0,"check":"judged by safety","optional":false,"passed":100,"failed":0,"skipped":0,"observedFraction":1.0}]}}}
+latency: {"basis":"passing-samples","contributingSamples":100,"totalSamples":100,"p50Ms":0,"p90Ms":0,"p95Ms":0,"p99Ms":0,"sortedPassingLatenciesMs":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
+contentFingerprint: "sha256:c67b48c7779a4235d74f585e162efa6c0a607a94e8ccf7509464522ec48712ab"

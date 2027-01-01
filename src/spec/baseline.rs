@@ -12,7 +12,7 @@ use crate::model::TokenRow;
 /// Contains all data needed to derive a threshold for probabilistic testing:
 /// observed success rate, confidence interval, sample size, and metadata.
 ///
-/// Serialized to YAML as the `mavai-baseline-1` schema.
+/// Reads family v1 and v2. Fresh contract measurements carry v2 assignments.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
     try_from = "super::interchange::Record",
@@ -20,6 +20,8 @@ use crate::model::TokenRow;
 )]
 // mavai-ref: JVI-EC8CPT3 — do not remove (resolves in mavai-orchestrator)
 pub struct BaselineSpec {
+    /// Actual source of a file-backed baseline. Never part of the wire data.
+    pub source_path: Option<std::path::PathBuf>,
     /// Confidence at which the measured baseline is characterised.
     pub confidence_level: f64,
     /// Schema version identifier.
@@ -57,6 +59,9 @@ pub struct BaselineSpec {
     /// Keys in declaration order, values as canonical strings.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub covariates: BTreeMap<String, String>,
+
+    /// Declaration proof. Absent on historical v1 measurements.
+    pub judge_bindings: Option<super::JudgeBindings>,
 
     /// Model deployment and revision evidence captured before judge dispatch.
     pub decision_judge_identity: BTreeMap<String, serde_json::Value>,
@@ -389,7 +394,7 @@ impl std::fmt::Display for SpecLoadError {
                 actual,
             } => write!(
                 f,
-                "baseline spec for '{service_contract_id}' has been modified since generation \
+                "integrity: baseline spec for '{service_contract_id}' has been modified since generation \
                  (expected fingerprint {expected}, computed {actual}) — \
                  re-run the measure experiment to generate a fresh baseline"
             ),
@@ -420,7 +425,25 @@ impl BaselineSpec {
     }
 
     /// The schema version for the current format.
+    pub const V2: &'static str = "mavai-baseline-2";
+    /// Historical wire format for measurements without a declared contract.
     pub const SCHEMA_VERSION: &'static str = "mavai-baseline-1";
+
+    pub(crate) fn source_label(&self) -> String {
+        // Keep the established logical name for unjudged baselines. Different
+        // judge assignments may share a contract ID, so show the selected file
+        // for those records without exposing the host's directory structure.
+        if self
+            .judge_bindings
+            .as_ref()
+            .and_then(|b| b.sites.as_ref())
+            .is_some_and(|sites| !sites.is_empty())
+            && let Some(name) = self.source_path.as_ref().and_then(|path| path.file_name())
+        {
+            return name.to_string_lossy().into_owned();
+        }
+        format!("{}.yaml", self.service_contract_id)
+    }
 
     /// Creates a new baseline spec with required fields.
     #[must_use]
@@ -433,6 +456,7 @@ impl BaselineSpec {
     ) -> Self {
         let service_contract_id = service_contract_id.into();
         Self {
+            source_path: None,
             confidence_level: crate::statistics::defaults::DEFAULT_CONFIDENCE,
             service_name: service_contract_id.clone(),
             inputs_identity: String::new(),
@@ -446,6 +470,7 @@ impl BaselineSpec {
             experiment_id: None,
             footprint: None,
             covariates: BTreeMap::new(),
+            judge_bindings: None,
             decision_judge_identity: BTreeMap::new(),
             execution,
             requirements,
@@ -494,7 +519,22 @@ impl BaselineSpec {
     /// Returns an error if the YAML is malformed, the fingerprint is
     /// missing, or the fingerprint does not match the content.
     pub fn from_yaml(yaml: &str) -> Result<Self, SpecLoadError> {
-        let spec: Self = serde_yaml::from_str(yaml).map_err(SpecLoadError::Parse)?;
+        let header: serde_yaml::Value = serde_yaml::from_str(yaml).map_err(SpecLoadError::Parse)?;
+        Self::from_header(yaml, header)
+    }
+
+    pub(super) fn from_header(
+        yaml: &str,
+        header: serde_yaml::Value,
+    ) -> Result<Self, SpecLoadError> {
+        let invalid = |reason: String| SpecLoadError::Parse(serde::de::Error::custom(reason));
+        match header["schemaVersion"].as_str() {
+            Some(Self::V2) => super::bindings::validate(&header).map_err(invalid)?,
+            Some(Self::SCHEMA_VERSION) => (),
+            Some(_) => return Err(invalid("unsupported-envelope".into())),
+            None => return Err(invalid("invalid-record".into())),
+        }
+        let spec: Self = serde_yaml::from_value(header).map_err(SpecLoadError::Parse)?;
         verify_integrity(yaml, &spec)?;
         Ok(spec)
     }

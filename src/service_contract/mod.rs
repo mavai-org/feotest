@@ -80,6 +80,16 @@ pub trait ServiceContract: Send + Sync {
             .or_else(|| value.downcast_ref::<&str>().map(|text| (*text).to_owned()))
     }
 
+    /// Stable identity of the entire input population. Override when the
+    /// originating measurement framework uses another corpus encoding.
+    /// Compute this from the active inputs independently of the stored record.
+    fn baseline_inputs_identity(&self, inputs: &[Self::Input]) -> Option<String>
+    where
+        Self: Sized,
+    {
+        crate::spec::identity::corpus(self, inputs)
+    }
+
     /// Structured canonical input for a declarative corpus.
     fn typed_input_identity(&self, _input: &Self::Input) -> Option<serde_json::Value> {
         None

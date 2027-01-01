@@ -20,7 +20,7 @@ pub struct SpecResolver {
     spec_dir: PathBuf,
     binding: Option<(String, String)>,
     profile: Option<CovariateProfile>,
-    judge_bindings: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    assessment: Option<(super::JudgeBindings, BTreeMap<String, serde_json::Value>)>,
 }
 
 impl SpecResolver {
@@ -36,7 +36,7 @@ impl SpecResolver {
             spec_dir,
             binding: None,
             profile: None,
-            judge_bindings: None,
+            assessment: None,
         }
     }
 
@@ -47,7 +47,7 @@ impl SpecResolver {
             spec_dir: spec_dir.into(),
             binding: None,
             profile: None,
-            judge_bindings: None,
+            assessment: None,
         }
     }
 
@@ -65,12 +65,111 @@ impl SpecResolver {
         self
     }
 
-    pub(crate) fn for_decision_judges(
+    /// Require complete proof for empirical reuse, even for zero judge sites.
+    /// Derive the active assignment from the current criteria before dispatch.
+    #[must_use]
+    pub fn for_contract(
         mut self,
-        bindings: std::collections::BTreeMap<String, serde_json::Value>,
+        service: &str,
+        inputs_identity: String,
+        profile: &CovariateProfile,
+        assignments: super::JudgeBindings,
+        decisions: BTreeMap<String, serde_json::Value>,
     ) -> Self {
-        self.judge_bindings = Some(bindings);
-        self
+        self.assessment = Some((assignments, decisions));
+        self.for_binding(service, inputs_identity)
+            .for_profile(profile)
+    }
+
+    pub(crate) fn check(
+        &self,
+        id: &str,
+        spec: &BaselineSpec,
+        declarations: &[CovariateDeclaration],
+    ) -> Result<(), &'static str> {
+        if self.assessment.is_some() && spec.schema_version != BaselineSpec::V2 {
+            return Err("remeasure");
+        }
+        if spec
+            .judge_bindings
+            .as_ref()
+            .is_some_and(|b| b.sites.is_none())
+        {
+            return Err("descriptive-only");
+        }
+        if id != spec.service_contract_id
+            || self.binding.as_ref().is_some_and(|(service, inputs)| {
+                service != &spec.service_name || inputs != &spec.inputs_identity
+            })
+        {
+            return Err("identity-mismatch");
+        }
+        if let Some((assignments, decisions)) = &self.assessment {
+            if assignments.sites.is_none() || spec.judge_bindings.as_ref() != Some(assignments) {
+                return Err("binding-mismatch");
+            }
+            if !self.profile.as_ref().is_some_and(|p| {
+                let mut expected = p.entries().iter().cloned().collect::<BTreeMap<_, _>>();
+                // Unjudged native contracts retain their declared soft ranking
+                // keys. A bound assessment or decision always compares exactly.
+                if assignments.sites.as_ref().is_some_and(Vec::is_empty)
+                    && decisions.is_empty()
+                    && spec.decision_judge_identity.is_empty()
+                    && !expected.contains_key(super::ASSESSMENT_KEY)
+                    && !spec.covariates.contains_key(super::ASSESSMENT_KEY)
+                {
+                    for key in declarations
+                        .iter()
+                        .filter(|d| !d.category().is_hard_gate())
+                        .map(CovariateDeclaration::key)
+                    {
+                        if let Some(value) = spec.covariates.get(key) {
+                            expected.insert(key.into(), value.clone());
+                        }
+                    }
+                }
+                expected == spec.covariates
+            }) {
+                return Err("assessment-mismatch");
+            }
+            if spec
+                .decision_judge_identity
+                .values()
+                .chain(decisions.values())
+                .any(|d| d["state"] != "verified")
+            {
+                return Err("unresolved");
+            }
+            if !spec.matches_decision_bindings(decisions) {
+                return Err("revision-mismatch");
+            }
+        } else if self
+            .profile
+            .as_ref()
+            .is_some_and(|p| !p.matches_assessment(&spec.covariates))
+        {
+            return Err("assessment-mismatch");
+        }
+        Ok(())
+    }
+
+    /// Read exactly this file and apply the same eligibility checks as discovery.
+    ///
+    /// # Errors
+    /// Returns a diagnostic for an invalid or incompatible record.
+    pub fn resolve_path(
+        &self,
+        id: &str,
+        path: impl AsRef<Path>,
+    ) -> Result<BaselineSpec, SpecResolveError> {
+        let path = path.as_ref();
+        let spec = Self::resolve_file(path)?;
+        self.check(id, &spec, &[])
+            .map_err(|reason| SpecResolveError::Integrity {
+                path: path.into(),
+                source: SpecLoadError::Parse(serde::de::Error::custom(reason)),
+            })?;
+        Ok(spec)
     }
 
     /// The directory being searched.
@@ -89,11 +188,23 @@ impl SpecResolver {
     ///
     /// Returns an error if no matching file is found or parsing fails.
     pub fn resolve(&self, service_contract_id: &str) -> Result<BaselineSpec, SpecResolveError> {
-        let candidates = self.find_candidates(service_contract_id)?;
+        self.resolve_with_diagnostics(service_contract_id)
+            .map(|(spec, _)| spec)
+    }
+
+    /// Return the first eligible source and the rejected candidates in path order.
+    ///
+    /// # Errors
+    /// Returns the discovery diagnostics if no eligible source exists.
+    pub fn resolve_with_diagnostics(
+        &self,
+        service_contract_id: &str,
+    ) -> Result<(BaselineSpec, Vec<SpecResolveError>), SpecResolveError> {
+        let (candidates, rejected) = self.discover(service_contract_id, &[])?;
         candidates
             .into_iter()
             .next()
-            .map(|c| c.spec)
+            .map(|c| (c.spec, rejected))
             .ok_or_else(|| SpecResolveError::NotFound {
                 service_contract_id: service_contract_id.to_string(),
                 path: self.spec_dir.clone(),
@@ -120,7 +231,7 @@ impl SpecResolver {
         profile: &CovariateProfile,
         declarations: &[CovariateDeclaration],
     ) -> Result<SelectionResult, SpecResolveError> {
-        let mut candidates = self.find_candidates(service_contract_id)?;
+        let (mut candidates, _) = self.discover(service_contract_id, declarations)?;
         candidates.retain(|candidate| profile.matches_assessment(&candidate.spec.covariates));
         if candidates.is_empty() {
             return Err(SpecResolveError::NotFound {
@@ -143,11 +254,21 @@ impl SpecResolver {
     /// Discovers all baseline spec candidates for a service contract.
     ///
     /// Walks the spec directory and selects YAML documents by their declared contract.
-    pub(crate) fn find_candidates(
+    #[cfg(test)]
+    fn find_candidates(
         &self,
         service_contract_id: &str,
     ) -> Result<Vec<BaselineCandidate>, SpecResolveError> {
-        let mut candidates = Vec::new();
+        self.discover(service_contract_id, &[])
+            .map(|(candidates, _)| candidates)
+    }
+
+    pub(crate) fn discover(
+        &self,
+        service_contract_id: &str,
+        declarations: &[CovariateDeclaration],
+    ) -> Result<(Vec<BaselineCandidate>, Vec<SpecResolveError>), SpecResolveError> {
+        let mut paths = Vec::new();
         let io_error = |source| SpecResolveError::NotFound {
             service_contract_id: service_contract_id.to_owned(),
             path: self.spec_dir.clone(),
@@ -171,56 +292,110 @@ impl SpecResolver {
                 {
                     continue;
                 }
-                let content = std::fs::read_to_string(&path).map_err(io_error)?;
-                let header: serde_yaml::Value =
-                    serde_yaml::from_str(&content).map_err(|e| SpecResolveError::Integrity {
-                        path: path.clone(),
-                        source: SpecLoadError::Parse(e),
-                    })?;
-                if header["serviceContractId"].as_str() != Some(service_contract_id)
-                    && header["useCaseId"].as_str() != Some(service_contract_id)
-                {
-                    continue;
-                }
-                if !matches!(
-                    header["schemaVersion"].as_str(),
-                    Some("feotest-spec-1" | "mavai-baseline-1")
-                ) {
-                    continue;
-                }
-                let spec = BaselineSpec::from_yaml(&content).map_err(|source| {
-                    SpecResolveError::Integrity {
-                        path: path.clone(),
-                        source,
-                    }
-                })?;
-                if self.binding.as_ref().is_some_and(|(service, inputs)| {
-                    service != &spec.service_name || inputs != &spec.inputs_identity
-                }) {
-                    continue;
-                }
-                if self
-                    .profile
-                    .as_ref()
-                    .is_some_and(|profile| !profile.matches_assessment(&spec.covariates))
-                {
-                    continue;
-                }
-                if self
-                    .judge_bindings
-                    .as_ref()
-                    .is_some_and(|bindings| !spec.matches_decision_bindings(bindings))
-                {
-                    continue;
-                }
-                candidates.push(BaselineCandidate {
-                    filename: path.to_string_lossy().into_owned(),
-                    spec,
-                });
+                paths.push(path);
             }
         }
-        candidates.sort_by(|a, b| a.filename.cmp(&b.filename));
-        Ok(candidates)
+        paths.sort();
+        let mut candidates = Vec::new();
+        let mut errors = Vec::new();
+        let mut available = Vec::new();
+        for path in paths {
+            match self.candidate(&path, service_contract_id) {
+                Ok(Some(mut spec)) => {
+                    spec.source_path = Some(path.clone());
+                    if let Err(reason) = self.check(service_contract_id, &spec, declarations) {
+                        if reason == "binding-mismatch" {
+                            available.push(spec.covariates);
+                        }
+                        errors.push(SpecResolveError::Integrity {
+                            path,
+                            source: SpecLoadError::Parse(serde::de::Error::custom(reason)),
+                        });
+                        continue;
+                    }
+                    candidates.push(BaselineCandidate { spec });
+                }
+                Ok(None) => (),
+                Err(e) => errors.push(e),
+            }
+        }
+        if candidates.is_empty() && !errors.is_empty() {
+            if self.assessment.is_none() {
+                return Err(errors.remove(0));
+            }
+            let changed = self
+                .profile
+                .iter()
+                .flat_map(CovariateProfile::entries)
+                .filter_map(|(k, v)| {
+                    let name = k.strip_prefix("judge:")?;
+                    (!available.is_empty()
+                        && available
+                            .iter()
+                            .all(|stored| stored.get(k).is_some_and(|old| old != v)))
+                    .then(|| name.to_owned())
+                })
+                .collect();
+            return Err(SpecResolveError::Selection {
+                service_contract_id: service_contract_id.into(),
+                source: SelectionError::Ineligible {
+                    details: errors
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    changed,
+                },
+            });
+        }
+        Ok((candidates, errors))
+    }
+
+    fn candidate(&self, path: &Path, id: &str) -> Result<Option<BaselineSpec>, SpecResolveError> {
+        let content =
+            std::fs::read_to_string(path).map_err(|source| SpecResolveError::NotFound {
+                service_contract_id: id.into(),
+                path: path.into(),
+                source,
+            })?;
+        let invalid = |source| SpecResolveError::Integrity {
+            path: path.into(),
+            source,
+        };
+        let header: serde_yaml::Value = match serde_yaml::from_str(&content) {
+            Ok(header) => header,
+            Err(_)
+                if self.assessment.is_some()
+                    && !path
+                        .file_stem()
+                        .is_some_and(|name| name.to_string_lossy().starts_with(id)) =>
+            {
+                return Ok(None);
+            }
+            Err(e) => {
+                return Err(invalid(SpecLoadError::Parse(serde::de::Error::custom(
+                    format!("invalid-yaml: {e}"),
+                ))));
+            }
+        };
+        if header["serviceContractId"].as_str() != Some(id)
+            && header["useCaseId"].as_str() != Some(id)
+        {
+            return Ok(None);
+        }
+        if self.assessment.is_some()
+            && matches!(
+                header["schemaVersion"].as_str(),
+                Some("punit-baseline-3" | BaselineSpec::SCHEMA_VERSION)
+            )
+        {
+            return Err(invalid(SpecLoadError::Parse(serde::de::Error::custom(
+                "remeasure",
+            ))));
+        }
+        BaselineSpec::from_header(&content, header)
+            .map(Some)
+            .map_err(invalid)
     }
 
     /// Reads a baseline spec directly from a file path.
@@ -238,10 +413,15 @@ impl SpecResolver {
             path: path.to_path_buf(),
             source: e,
         })?;
-        BaselineSpec::from_yaml(&content).map_err(|e| SpecResolveError::Integrity {
-            path: path.to_path_buf(),
-            source: e,
-        })
+        BaselineSpec::from_yaml(&content)
+            .map(|mut spec| {
+                spec.source_path = Some(path.into());
+                spec
+            })
+            .map_err(|e| SpecResolveError::Integrity {
+                path: path.to_path_buf(),
+                source: e,
+            })
     }
 
     /// Writes a baseline spec to the spec directory.
@@ -306,6 +486,8 @@ fn persist(path: &Path, spec: &BaselineSpec, yaml: &str) -> std::io::Result<Path
             && stored.service_name == spec.service_name
             && stored.inputs_identity == spec.inputs_identity
             && stored.covariates == spec.covariates
+            && stored.judge_bindings == spec.judge_bindings
+            && stored.decision_judge_identity == spec.decision_judge_identity
         {
             temp.persist(&candidate)?;
             return Ok(candidate);

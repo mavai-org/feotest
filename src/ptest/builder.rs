@@ -122,18 +122,7 @@ pub(crate) fn default_baseline_dir() -> PathBuf {
     PathBuf::from(manifest_dir).join("tests").join("baselines")
 }
 
-/// Builds a spec resolver from `baseline_path` / `baseline_dir` /
-/// default.
-pub(crate) fn build_default_spec_resolver(
-    baseline_path: Option<&Path>,
-    baseline_dir: Option<&Path>,
-) -> SpecResolver {
-    if let Some(path) = baseline_path {
-        let parent = path.parent().unwrap_or_else(|| Path::new("."));
-        return SpecResolver::with_dir(parent);
-    }
-    if let Some(dir) = baseline_dir {
-        return SpecResolver::with_dir(dir);
-    }
-    SpecResolver::with_dir(default_baseline_dir())
+/// Builds a spec resolver for directory discovery only.
+pub(crate) fn build_default_spec_resolver(baseline_dir: Option<&Path>) -> SpecResolver {
+    SpecResolver::with_dir(baseline_dir.map_or_else(default_baseline_dir, Path::to_owned))
 }

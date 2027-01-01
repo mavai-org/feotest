@@ -1,4 +1,5 @@
-schemaVersion: mavai-baseline-1
+schemaVersion: mavai-baseline-2
+judgeBindings: {version: check-judge/1, sites: []}
 serviceContractId: sample_size_first_with_spec
 serviceName: sample_size_first_with_spec
 generatedAt: "2026-03-29T10:00:00Z"
@@ -20,4 +21,4 @@ criteria:
     failureDistribution:
     - condition: result
       count: 10
-contentFingerprint: sha256:e7c35a71ddb11c348489778cd4f4c9d696047bc36a64e98b29982ccf01d70baf
+contentFingerprint: sha256:192d7c94b93aa1dcb32aad3f564bc8b7251028634ffd8134615f80cb1d7410f9

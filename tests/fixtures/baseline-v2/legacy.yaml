@@ -1,0 +1,20 @@
+schemaVersion: mavai-baseline-1
+serviceName: echo
+serviceContractId: advice
+inputsIdentity: b7d41f0c9a2e
+generatedAt: '2027-01-01T00:00:00Z'
+confidenceLevel: 0.95
+covariateProfile: {}
+execution:
+  samplesExecuted: 3
+  samplesPlanned: 3
+  terminationReason: COMPLETED
+criteria:
+  advice:
+    mode: inferential
+    procedure: REGRESSION
+    trials: 3
+    successes: 3
+    observedPassRate: 1.0
+    wilsonLowerBound: 0.5258
+contentFingerprint: sha256:4b004ecd8c657dd36e4f64c9541e6c729a87ceeb58101d2c7b4a092a31895393

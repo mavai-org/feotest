@@ -250,16 +250,9 @@ impl SentinelRunner {
                 if !content.requires_external_baseline() {
                     continue;
                 }
-                let profile = crate::spec::namer::CovariateProfile::empty();
-                let service_contract_id = format!("{}.{}", spec.name(), content.method_name);
-                let query = crate::sentinel::resolver::BaselineQuery {
-                    spec_name: spec.name(),
-                    method_name: content.method_name,
-                    covariate_profile: &profile,
-                    service_contract_id: &service_contract_id,
-                };
-                let resolved = crate::sentinel::resolver::resolve_baseline(
-                    &query,
+                let resolved = crate::sentinel::resolver::resolve_marker_baseline(
+                    spec.name(),
+                    content.method_name,
                     source.as_deref(),
                     &embedded,
                 );

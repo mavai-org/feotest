@@ -15,11 +15,12 @@
 //!    is a misconfiguration, not a survivable runtime condition.
 
 use core::fmt;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::spec::baseline::BaselineSpec;
 use crate::spec::namer::CovariateProfile;
-use crate::spec::{SpecResolveError, SpecResolver};
+use crate::spec::{JudgeBindings, SpecResolveError, SpecResolver};
 
 /// The environment variable that test mode reads to locate authoritative
 /// baselines.
@@ -75,77 +76,193 @@ pub struct BaselineQuery<'a> {
 pub trait EmbeddedBaselineLookup {
     /// Returns a baseline matching the query if one is baked in.
     fn lookup(&self, query: &BaselineQuery<'_>) -> Option<BaselineSpec>;
+
+    /// Multi-record registries must keep searching past ineligible assignments.
+    /// Single-record implementations can use this default.
+    fn lookup_matching(
+        &self,
+        query: &BaselineQuery<'_>,
+        accepts: &mut dyn FnMut(&BaselineSpec) -> bool,
+    ) -> Option<BaselineSpec> {
+        self.lookup(query).filter(accepts)
+    }
 }
 
-/// Resolves one baseline through the external-source → embedded-default
-/// → error chain.
+impl BaselineQuery<'_> {
+    /// Select from disk, then embedded defaults, using the active contract's
+    /// complete identity. Derive assignments from the declaration before sampling.
+    ///
+    /// # Errors
+    /// Fails if no candidate proves the expected identity or the source is unreadable.
+    pub fn resolve_for_contract(
+        &self,
+        external_source: Option<&Path>,
+        embedded: &dyn EmbeddedBaselineLookup,
+        service: &str,
+        inputs_identity: String,
+        assignments: JudgeBindings,
+        decisions: BTreeMap<String, serde_json::Value>,
+    ) -> Result<BaselineSpec, BaselineResolutionError> {
+        let resolver = SpecResolver::with_dir(external_source.unwrap_or_else(|| Path::new(".")))
+            .for_contract(
+                service,
+                inputs_identity,
+                self.covariate_profile,
+                assignments,
+                decisions,
+            );
+        self.resolve(external_source, embedded, &resolver, &|spec| {
+            resolver.check(self.service_contract_id, spec, &[])
+        })
+    }
+
+    // The profile-only interface has no active sites, service or input identity.
+    // It is solely for historical, unjudged, name-based lookups.
+    pub(super) fn historical(&self, spec: &BaselineSpec) -> bool {
+        spec.schema_version == BaselineSpec::SCHEMA_VERSION
+            && spec.service_contract_id == self.service_contract_id
+            && spec.judge_bindings.is_none()
+            && spec.decision_judge_identity.is_empty()
+            && !spec.covariates.keys().any(|key| key.starts_with("judge:"))
+            && !self
+                .covariate_profile
+                .entries()
+                .iter()
+                .any(|(key, _)| key.starts_with("judge:"))
+            && self.covariate_profile.matches_assessment(&spec.covariates)
+    }
+
+    fn resolve(
+        &self,
+        external_source: Option<&Path>,
+        embedded: &dyn EmbeddedBaselineLookup,
+        resolver: &SpecResolver,
+        check: &dyn Fn(&BaselineSpec) -> Result<(), &'static str>,
+    ) -> Result<BaselineSpec, BaselineResolutionError> {
+        let mut rejection = None;
+        let mut mismatch = None;
+        let mut accepts = |spec: &BaselineSpec| match check(spec) {
+            Ok(()) => true,
+            Err(detail) => {
+                mismatch.get_or_insert(detail);
+                false
+            }
+        };
+
+        if let Some(path) = external_source {
+            let explicit = path.is_file();
+            let result = if explicit {
+                resolver
+                    .resolve_path(self.service_contract_id, path)
+                    .map(Some)
+            } else {
+                resolver
+                    .discover(self.service_contract_id, &[])
+                    .map(|(candidates, _)| {
+                        candidates
+                            .into_iter()
+                            .map(|candidate| candidate.spec)
+                            .find(&mut accepts)
+                    })
+            };
+            match result {
+                Ok(None) => {}
+                Ok(Some(spec)) => {
+                    check(&spec).map_err(|detail| self.rejected(detail))?;
+                    return Ok(spec);
+                }
+                Err(SpecResolveError::NotFound { source, .. })
+                    if !explicit && source.kind() == std::io::ErrorKind::NotFound => {}
+                Err(SpecResolveError::NotFound { source, .. }) => {
+                    return Err(BaselineResolutionError::ExternalStoreUnreachable {
+                        spec_name: self.spec_name.to_owned(),
+                        method_name: self.method_name.to_owned(),
+                        detail: source.to_string(),
+                    });
+                }
+                Err(SpecResolveError::Integrity { source, .. }) => {
+                    return Err(BaselineResolutionError::ExternalStoreMalformed {
+                        spec_name: self.spec_name.to_owned(),
+                        method_name: self.method_name.to_owned(),
+                        covariate_profile: format_profile(self.covariate_profile),
+                        detail: source.to_string(),
+                    });
+                }
+                Err(SpecResolveError::Selection { source, .. }) => {
+                    rejection = Some(self.rejected(&source.to_string()));
+                }
+            }
+        }
+        // Recheck even a custom registry that ignores its predicate.
+        if let Some(spec) = embedded.lookup_matching(self, &mut accepts) {
+            check(&spec).map_err(|detail| self.rejected(detail))?;
+            return Ok(spec);
+        }
+        Err(rejection
+            .or_else(|| mismatch.map(|detail| self.rejected(detail)))
+            .unwrap_or_else(|| BaselineResolutionError::EmbeddedDefaultMissing {
+                spec_name: self.spec_name.to_owned(),
+                method_name: self.method_name.to_owned(),
+                covariate_profile: format_profile(self.covariate_profile),
+            }))
+    }
+
+    fn rejected(&self, detail: &str) -> BaselineResolutionError {
+        BaselineResolutionError::Ineligible {
+            spec_name: self.spec_name.into(),
+            method_name: self.method_name.into(),
+            detail: detail.into(),
+        }
+    }
+}
+
+/// Historical name-based lookup. Use [`BaselineQuery::resolve_for_contract`]
+/// for v2 or judged contracts. A profile alone cannot prove site assignments.
 ///
 /// # Errors
-///
-/// Returns [`BaselineResolutionError::ExternalStoreUnreachable`] when the
-/// configured source directory exists but cannot be read, or when
-/// individual file reads fail for reasons other than "not found".
-///
-/// Returns [`BaselineResolutionError::ExternalStoreMalformed`] when a
-/// matching file exists in the external source but does not parse as a
-/// valid baseline YAML document (missing fingerprint, integrity failure,
-/// bad YAML, etc.).
-///
-/// Returns [`BaselineResolutionError::EmbeddedDefaultMissing`] when neither
-/// the external source (if any) nor the embedded registry contains a
-/// matching baseline. In a correctly-built sentinel this case should be
-/// structurally impossible; its occurrence indicates a build-pipeline
-/// failure or a tampered binary.
+/// Returns an error if the source cannot be read or no historical record matches.
 pub fn resolve_baseline(
     query: &BaselineQuery<'_>,
     external_source: Option<&Path>,
     embedded: &dyn EmbeddedBaselineLookup,
 ) -> Result<BaselineSpec, BaselineResolutionError> {
-    if let Some(dir) = external_source
-        && let Some(spec) = lookup_on_disk(dir, query)?
-    {
-        return Ok(spec);
-    }
-    if let Some(spec) = embedded
-        .lookup(query)
-        .filter(|s| query.covariate_profile.matches_assessment(&s.covariates))
-    {
-        return Ok(spec);
-    }
-    Err(BaselineResolutionError::EmbeddedDefaultMissing {
-        spec_name: query.spec_name.to_owned(),
-        method_name: query.method_name.to_owned(),
-        covariate_profile: format_profile(query.covariate_profile),
+    let resolver = SpecResolver::with_dir(external_source.unwrap_or_else(|| Path::new(".")))
+        .for_profile(query.covariate_profile);
+    query.resolve(external_source, embedded, &resolver, &|spec| {
+        query
+            .historical(spec)
+            .then_some(())
+            .ok_or("binding proof required; use resolve_for_contract")
     })
 }
 
-/// Looks up a baseline under a `file://`-style directory using the
-/// existing [`SpecResolver`] machinery, which handles filename scanning,
-/// covariate-aware selection, and fingerprint-verified loading.
-fn lookup_on_disk(
-    dir: &Path,
-    query: &BaselineQuery<'_>,
-) -> Result<Option<BaselineSpec>, BaselineResolutionError> {
-    let resolver = SpecResolver::with_dir(dir).for_profile(query.covariate_profile);
-    match resolver.resolve(query.service_contract_id) {
-        Ok(spec) => Ok(Some(spec)),
-        Err(SpecResolveError::NotFound { .. }) => Ok(None),
-        Err(SpecResolveError::Integrity { source, .. }) => {
-            Err(BaselineResolutionError::ExternalStoreMalformed {
-                spec_name: query.spec_name.to_owned(),
-                method_name: query.method_name.to_owned(),
-                covariate_profile: format_profile(query.covariate_profile),
-                detail: source.to_string(),
-            })
-        }
-        Err(SpecResolveError::Selection { source, .. }) => {
-            Err(BaselineResolutionError::ExternalStoreUnreachable {
-                spec_name: query.spec_name.to_owned(),
-                method_name: query.method_name.to_owned(),
-                detail: source.to_string(),
-            })
-        }
+/// Generated Sentinel methods check a boolean result on the single default input.
+/// Run and check must enforce the same unjudged declaration and input corpus.
+///
+/// # Errors
+/// Returns an error when the paired measurement cannot be verified.
+#[doc(hidden)]
+pub fn resolve_marker_baseline(
+    spec_name: &str,
+    method_name: &str,
+    source: Option<&Path>,
+    embedded: &dyn EmbeddedBaselineLookup,
+) -> Result<BaselineSpec, BaselineResolutionError> {
+    let id = format!("{spec_name}.{method_name}");
+    BaselineQuery {
+        spec_name,
+        method_name,
+        service_contract_id: &id,
+        covariate_profile: &CovariateProfile::empty(),
     }
+    .resolve_for_contract(
+        source,
+        embedded,
+        &id,
+        crate::spec::identity::fingerprint(&[serde_json::json!("default")]),
+        JudgeBindings::declared(Vec::new()),
+        BTreeMap::new(),
+    )
 }
 
 fn format_profile(profile: &CovariateProfile) -> String {
@@ -163,6 +280,12 @@ fn format_profile(profile: &CovariateProfile) -> String {
 /// Structured failure from the baseline resolver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BaselineResolutionError {
+    /// Candidates existed but did not prove the requested identity.
+    Ineligible {
+        spec_name: String,
+        method_name: String,
+        detail: String,
+    },
     /// The external source was configured but could not be accessed.
     ExternalStoreUnreachable {
         spec_name: String,
@@ -189,6 +312,14 @@ pub enum BaselineResolutionError {
 impl fmt::Display for BaselineResolutionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Ineligible {
+                spec_name,
+                method_name,
+                detail,
+            } => write!(
+                f,
+                "baseline resolution failed for {spec_name}.{method_name}: {detail}"
+            ),
             Self::ExternalStoreUnreachable {
                 spec_name,
                 method_name,
@@ -402,10 +533,10 @@ mod tests {
             service_contract_id,
         };
         let embedded =
-            FakeEmbedded::with("my_spec", "my_test", sample_baseline("embedded-fallback"));
+            FakeEmbedded::with("my_spec", "my_test", sample_baseline(service_contract_id));
         let resolved =
             resolve_baseline(&query, Some(tmp.path()), &embedded).expect("embedded fallback");
-        assert_eq!(resolved.service_contract_id, "embedded-fallback");
+        assert_eq!(resolved.service_contract_id, service_contract_id);
     }
 
     #[test]

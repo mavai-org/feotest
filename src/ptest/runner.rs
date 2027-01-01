@@ -239,7 +239,7 @@ where
     let service_contract_id = contract.id().to_owned();
     let mut contract_criteria = contract.criteria();
     let judges = JudgeIdentity::of(&contract_criteria);
-    let baseline = bind_baseline(contract, inputs, baseline, &judges);
+    let baseline = bind_baseline(contract, inputs, baseline, &judges, &contract_criteria);
     let mut prepared = prepare(
         contract,
         &mut contract_criteria,
@@ -333,7 +333,11 @@ fn bind_baseline<C: ServiceContract>(
     inputs: &[C::Input],
     baseline: BaselineContext,
     judges: &JudgeIdentity,
-) -> BaselineContext {
+    criteria: &Criteria<C::Output>,
+) -> BaselineContext
+where
+    C::Output: 'static,
+{
     let covariate_context = judges.extend(baseline.covariate_context);
     let profile = covariate_context.as_ref().map_or_else(
         || contract.resolve_covariates(),
@@ -341,35 +345,46 @@ fn bind_baseline<C: ServiceContract>(
     );
     let mut bindings = judges.bindings.clone();
     bindings.extend(contract.subject_decision_binding());
-    let pre_resolved_spec = baseline.pre_resolved_spec.filter(|spec| {
-        profile.matches_assessment(&spec.covariates)
-            && spec.matches_decision_bindings(&bindings)
-            && bindings.keys().all(|name| {
-                let key = crate::judging::judge_covariate(name);
-                profile.get(&key) == spec.covariates.get(&key).map(String::as_str)
-            })
-    });
-    if let Some(spec) = pre_resolved_spec.as_ref() {
-        let identity = crate::spec::identity::corpus(contract, inputs)
-            .expect("stored baseline needs a stable input key");
-        assert!(
-            spec.service_contract_id == contract.id()
-                && spec.service_name == contract.service_name()
-                && spec.inputs_identity == identity,
-            "baseline contract, service or input corpus differs from this run"
+    let pre_resolved_spec = baseline.pre_resolved_spec;
+    let spec_resolver = if baseline.spec_resolver.is_some() || pre_resolved_spec.is_some() {
+        let identity = contract
+            .baseline_inputs_identity(inputs)
+            .expect("persisted baselines require baseline_input_key for structured inputs");
+        let assignments = criteria.judge_bindings(
+            inputs,
+            profile
+                .get(crate::spec::ASSESSMENT_KEY)
+                .is_some_and(|value| !value.is_empty()),
         );
-    }
-    BaselineContext {
-        spec_resolver: baseline.spec_resolver.map(|resolver| {
-            let identity = crate::spec::identity::corpus(contract, inputs)
-                .expect("persisted baselines require baseline_input_key for structured inputs");
+        let resolver = baseline
+            .spec_resolver
+            .unwrap_or_else(|| SpecResolver::with_dir("."))
+            .for_contract(
+                contract.service_name(),
+                identity,
+                &profile,
+                assignments,
+                bindings,
+            );
+        if let Some(spec) = &pre_resolved_spec {
             resolver
-                .for_binding(contract.service_name(), identity)
-                .for_profile(&profile)
-                .for_decision_judges(bindings)
-        }),
-        covariate_context,
+                .check(contract.id(), spec, &[])
+                .unwrap_or_else(|reason| {
+                    panic!(
+                        "baseline contract, service or input corpus differs from this run: {reason}"
+                    )
+                });
+            None
+        } else {
+            Some(resolver)
+        }
+    } else {
+        None
+    };
+    BaselineContext {
+        spec_resolver,
         pre_resolved_spec,
+        covariate_context,
     }
 }
 
@@ -862,7 +877,7 @@ fn build_baseline_provenance(spec: &BaselineSpec, rows: &[CriterionRow]) -> Base
             analysis.threshold()
         });
     BaselineProvenance::new(
-        format!("{}.yaml", spec.service_contract_id),
+        spec.source_label(),
         spec.generated_at.clone(),
         spec.execution.samples_executed,
         spec.statistics.success_rate.observed,
@@ -1378,7 +1393,7 @@ fn build_provenance(
 ) -> SpecProvenance {
     let mut provenance = SpecProvenance::new(threshold_origin);
     if let Some(spec) = baseline_spec {
-        provenance = provenance.with_spec_filename(format!("{}.yaml", spec.service_contract_id));
+        provenance = provenance.with_spec_filename(spec.source_label());
         if let Some(info) = expiration_info
             && !matches!(info.status(), crate::model::ExpirationStatus::NoExpiration)
         {

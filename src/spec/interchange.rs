@@ -26,6 +26,8 @@ pub struct Record {
     covariate_profile: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     decision_judge_identity: BTreeMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    judge_bindings: Option<super::JudgeBindings>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[serde(rename = "factorRecord")]
     factors: BTreeMap<String, String>,
@@ -206,6 +208,7 @@ impl From<BaselineSpec> for Record {
             confidence_level: spec.confidence_level,
             footprint: spec.footprint,
             covariate_profile: spec.covariates,
+            judge_bindings: spec.judge_bindings,
             decision_judge_identity: spec.decision_judge_identity,
             execution: spec.execution,
             criteria: per
@@ -243,6 +246,17 @@ impl From<BaselineSpec> for Record {
     }
 }
 
+fn failure_counts(entries: Vec<Failure>) -> Result<BTreeMap<String, u32>, String> {
+    let mut distribution = BTreeMap::new();
+    for entry in entries {
+        let total = distribution.entry(entry.condition).or_insert(0u32);
+        *total = total
+            .checked_add(entry.count)
+            .ok_or("failure count overflow")?;
+    }
+    Ok(distribution)
+}
+
 impl TryFrom<Record> for BaselineSpec {
     type Error = String;
 
@@ -270,7 +284,6 @@ impl TryFrom<Record> for BaselineSpec {
                 "inferential" => (),
                 _ => return Err(format!("unknown criterion mode for {name}")),
             }
-            let mut distribution = BTreeMap::new();
             let mut fields = row.bounds;
             fields.remove("wilsonLowerBound");
             if !row.failure_distribution.is_empty() {
@@ -280,9 +293,7 @@ impl TryFrom<Record> for BaselineSpec {
                 );
             }
             evidence.insert(name.clone(), fields);
-            for entry in row.failure_distribution {
-                *distribution.entry(entry.condition).or_insert(0u32) += entry.count;
-            }
+            let distribution = failure_counts(row.failure_distribution)?;
             per.insert(
                 name,
                 CriterionStatistics {
@@ -306,6 +317,7 @@ impl TryFrom<Record> for BaselineSpec {
         let experiment_id = provenance.remove("experimentId");
         let expiration = record.expiration.map(|e| e.block(&record.generated_at));
         Ok(Self {
+            source_path: None,
             confidence_level: record.confidence_level,
             schema_version: record.schema_version,
             service_contract_id: record.service_contract_id,
@@ -319,6 +331,7 @@ impl TryFrom<Record> for BaselineSpec {
             experiment_id,
             footprint: record.footprint,
             covariates: record.covariate_profile,
+            judge_bindings: record.judge_bindings,
             decision_judge_identity: record.decision_judge_identity,
             execution: record.execution,
             requirements: RequirementsBlock {
@@ -388,13 +401,16 @@ impl Record {
         if !(self.confidence_level > 0.0 && self.confidence_level < 1.0) {
             return Err("confidenceLevel must be in (0, 1)".into());
         }
-        if self.schema_version != BaselineSpec::SCHEMA_VERSION
+        if !matches!(
+            self.schema_version.as_str(),
+            BaselineSpec::SCHEMA_VERSION | BaselineSpec::V2
+        ) || (self.schema_version == BaselineSpec::V2) != self.judge_bindings.is_some()
             || self.service_name.is_empty()
             || self.inputs_identity.is_empty()
             || self.criteria.is_empty()
         {
             return Err(
-                "expected a mavai-baseline-1 record with service, input identity and criteria"
+                "expected a family baseline record with service, input identity and criteria"
                     .into(),
             );
         }

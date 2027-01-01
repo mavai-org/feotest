@@ -15,9 +15,6 @@ use crate::spec::namer::CovariateProfile;
 /// A parsed baseline spec together with its source filename.
 #[derive(Debug, Clone)]
 pub struct BaselineCandidate {
-    /// The filename (not full path) of the spec file.
-    #[allow(dead_code, reason = "filename retained for future diagnostics")]
-    pub(crate) filename: String,
     /// The parsed baseline spec.
     pub(crate) spec: BaselineSpec,
 }
@@ -105,6 +102,10 @@ impl SelectionResult {
 /// Errors that can occur during baseline selection.
 #[derive(Debug)]
 pub enum SelectionError {
+    Ineligible {
+        details: String,
+        changed: Vec<String>,
+    },
     /// No candidate baselines found at all.
     NoCandidates {
         /// The service contract ID that was searched.
@@ -128,6 +129,9 @@ impl SelectionError {
     /// changed judge explains. Empty for any other failure.
     #[must_use]
     pub fn changed_judges(&self) -> Vec<&str> {
+        if let Self::Ineligible { changed, .. } = self {
+            return changed.iter().map(String::as_str).collect();
+        }
         let Self::ConfigurationMismatch {
             required,
             available,
@@ -152,6 +156,7 @@ impl SelectionError {
 impl fmt::Display for SelectionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Ineligible { details, .. } => write!(f, "no eligible baseline: {details}"),
             Self::NoCandidates {
                 service_contract_id,
             } => {
@@ -460,8 +465,7 @@ mod tests {
     }
 
     fn make_candidate(spec: BaselineSpec) -> BaselineCandidate {
-        let filename = format!("{}.yaml", spec.service_contract_id);
-        BaselineCandidate { filename, spec }
+        BaselineCandidate { spec }
     }
 
     #[test]

@@ -129,3 +129,41 @@ fn measure_then_run_round_trip() {
     // tempdir exists — avoid compiler warning about unused `tmp`.
     let _ = Path::new(dir).exists();
 }
+
+#[test]
+fn check_and_run_reject_judged_substitute_for_boolean_method() {
+    use feotest::spec::{JudgeBindings, JudgeSite, SpecResolver};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let source = format!("file://{dir}");
+    let measure = sentinel(&["measure", "--output", &source, "empirical_demo"], &[]);
+    assert!(measure.status.success(), "{measure:?}");
+    let path = std::fs::read_dir(dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut spec = SpecResolver::resolve_file(&path).unwrap();
+    spec.judge_bindings = Some(JudgeBindings::declared(vec![JudgeSite {
+        criterion: "sentinel measure experiment".into(),
+        slot: 0,
+        optional: false,
+        judge: "injected".into(),
+        fingerprint: "114b34fa".into(),
+    }]));
+    spec.covariates
+        .insert("judge:injected".into(), "114b34fa".into());
+    std::fs::write(&path, spec.signed_yaml().unwrap()).unwrap();
+    SpecResolver::resolve_file(&path).expect("valid signed substitute");
+    for out in [
+        sentinel(&["check", "--baselines", dir], &[]),
+        sentinel(
+            &["run", "empirical_demo"],
+            &[("FEOTEST_BASELINE_SOURCE", &source)],
+        ),
+    ] {
+        assert!(!out.status.success(), "{out:?}");
+        assert!(format!("{out:?}").contains("binding-mismatch"), "{out:?}");
+    }
+}

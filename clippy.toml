@@ -13,4 +13,6 @@ cognitive-complexity-threshold = 20
 
 # Schema validation and JSONPath pull independent versions of these private
 # transitive dependencies. Neither type crosses a feotest API boundary.
-allowed-duplicate-crates = ["hashbrown", "windows-sys"]
+# ahash (via the offline schema validator), statrs and tempfile require
+# different getrandom releases, including their private UEFI bindings.
+allowed-duplicate-crates = ["hashbrown", "windows-sys", "getrandom", "r-efi"]

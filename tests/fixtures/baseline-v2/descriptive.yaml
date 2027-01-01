@@ -1,0 +1,25 @@
+schemaVersion: mavai-baseline-2
+serviceName: echo
+serviceContractId: advice
+inputsIdentity: b7d41f0c9a2e
+generatedAt: '2027-01-01T00:00:00Z'
+confidenceLevel: 0.95
+covariateProfile:
+  judge:safety: aaaaaaaaaaa1
+  judge:clarity: bbbbbbbbbbb2
+execution:
+  samplesExecuted: 3
+  samplesPlanned: 3
+  terminationReason: COMPLETED
+criteria:
+  advice:
+    mode: inferential
+    procedure: REGRESSION
+    trials: 3
+    successes: 3
+    observedPassRate: 1.0
+    wilsonLowerBound: 0.5258
+judgeBindings:
+  version: check-judge/1
+  ineligibleReason: heterogeneous-site
+contentFingerprint: sha256:6ef06f78f04711b8ea9a7b8f7f31a72cc8bfae64f1c923d17fd17f6918f13c57

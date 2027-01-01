@@ -240,6 +240,48 @@ impl<O: 'static> Criteria<O> {
             .collect()
     }
 
+    /// Resolve every declared slot before sampling. A conditionally present
+    /// judge needs independent assessment proof for its applicability.
+    #[must_use]
+    pub fn judge_bindings<I: 'static>(
+        &self,
+        inputs: &[I],
+        assessment_proven: bool,
+    ) -> crate::spec::JudgeBindings {
+        use crate::spec::{JudgeBindings, JudgeSite};
+        let mut sites = Vec::new();
+        let mut instruments = std::collections::BTreeMap::new();
+        for criterion in &self.criteria {
+            for (judge, (slot, policy)) in criterion.judges().iter().zip(&criterion.judge_policies)
+            {
+                if instruments
+                    .insert(judge.name(), judge.fingerprint())
+                    .is_some_and(|old| old != judge.fingerprint())
+                {
+                    return JudgeBindings::descriptive("heterogeneous-site");
+                }
+                let count = inputs
+                    .iter()
+                    .filter(|input| policy.applies(Some(*input)))
+                    .count();
+                if count == 0 {
+                    return JudgeBindings::descriptive("unresolved-declaration");
+                }
+                if count != inputs.len() && !assessment_proven {
+                    return JudgeBindings::descriptive("unproved-applicability");
+                }
+                sites.push(JudgeSite {
+                    criterion: criterion.name().into(),
+                    slot: *slot,
+                    optional: policy.optional,
+                    judge: judge.name().into(),
+                    fingerprint: judge.fingerprint().into(),
+                });
+            }
+        }
+        JudgeBindings::declared(sites)
+    }
+
     /// The first criterion that names a judge, with the name of the first
     /// judge it names.
     #[must_use]

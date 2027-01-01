@@ -1,0 +1,13 @@
+schemaVersion: "mavai-baseline-2"
+serviceContractId: "judged-pair"
+serviceName: "echo-service"
+judgeBindings: {"version":"check-judge/1","sites":[{"criterion":"advice","slot":0,"optional":false,"judge":"mentions-aspirin","fingerprint":"114b34fa"},{"criterion":"advice","slot":1,"optional":false,"judge":"approves","fingerprint":"823b2dc1"},{"criterion":"fixed","slot":0,"optional":false,"judge":"mentions-aspirin","fingerprint":"114b34fa"},{"criterion":"fixed","slot":1,"optional":false,"judge":"approves","fingerprint":"823b2dc1"}]}
+factorRecord: {"factorsFingerprint":"44136fa3","methodName":"measure-1798821465760"}
+generatedAt: "2027-01-01T16:37:45.763092Z"
+confidenceLevel: 0.95
+inputsIdentity: "sha256:edf5bae3ceccc341e87ee08e96e5e9c07402cb2055d5f01152d2bc71e3c7f44e"
+covariateProfile: {"serviceType":"echo-model","prefix":"echo:","judge:mentions-aspirin":"114b34fa","judge:approves":"823b2dc1"}
+execution: {"terminationReason":"COMPLETED","samplesExecuted":100,"samplesPlanned":100}
+criteria: {"fixed":{"trials":100,"successes":100,"mode":"inferential","procedure":"REGRESSION","observedPassRate":1.0,"wilsonLowerBound":0.9736572792168257,"standings":{"rows":[{"inputIndex":0,"check":"judged by approves","optional":false,"passed":100,"failed":0,"skipped":0,"observedFraction":1.0},{"inputIndex":0,"check":"judged by mentions-aspirin","optional":false,"passed":100,"failed":0,"skipped":0,"observedFraction":1.0}]}},"advice":{"trials":100,"successes":100,"mode":"inferential","procedure":"REGRESSION","observedPassRate":1.0,"wilsonLowerBound":0.9736572792168257,"standings":{"rows":[{"inputIndex":0,"check":"judged by approves","optional":false,"passed":100,"failed":0,"skipped":0,"observedFraction":1.0},{"inputIndex":0,"check":"judged by mentions-aspirin","optional":false,"passed":100,"failed":0,"skipped":0,"observedFraction":1.0}]}}}
+latency: {"basis":"passing-samples","contributingSamples":100,"totalSamples":100,"p50Ms":0,"p90Ms":0,"p95Ms":0,"p99Ms":0,"sortedPassingLatenciesMs":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
+contentFingerprint: "sha256:a7a069a501251018e45d0270b2b5bc69536a2784cefcbf522528b90dea05971d"

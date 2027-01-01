@@ -442,17 +442,11 @@ impl ParsedTestCfg {
         }
         quote! {
             {
-                let profile = ::feotest::spec::namer::CovariateProfile::empty();
-                let service_contract_id = format!("{}.{}", spec.name(), #method_name);
-                let query = ::feotest::sentinel::BaselineQuery {
-                    spec_name: spec.name(),
-                    method_name: #method_name,
-                    covariate_profile: &profile,
-                    service_contract_id: &service_contract_id,
-                };
                 let embedded = ::feotest::sentinel::DefaultEmbeddedRegistry;
                 let source = ::feotest::sentinel::baseline_source_from_env();
-                match ::feotest::sentinel::resolve_baseline(&query, source.as_deref(), &embedded) {
+                match ::feotest::sentinel::resolver::resolve_marker_baseline(
+                    spec.name(), #method_name, source.as_deref(), &embedded,
+                ) {
                     Ok(spec) => Some(spec),
                     Err(err) => panic!("{err}"),
                 }

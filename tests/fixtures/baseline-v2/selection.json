@@ -1,0 +1,289 @@
+[
+  {
+    "current": "java",
+    "candidates": [
+      "java"
+    ],
+    "select": "java",
+    "expectedSamples": 3
+  },
+  {
+    "current": "javaSwap",
+    "candidates": [
+      "java"
+    ],
+    "errors": [
+      "binding-mismatch"
+    ]
+  },
+  {
+    "current": "file",
+    "candidates": [
+      "file"
+    ],
+    "select": "file",
+    "expectedSamples": 3
+  },
+  {
+    "current": "fileSwap",
+    "candidates": [
+      "file"
+    ],
+    "errors": [
+      "binding-mismatch"
+    ]
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "legacy",
+      "javaSwap",
+      "empty",
+      "java"
+    ],
+    "select": "java",
+    "expectedSamples": 3
+  },
+  {
+    "current": "empty",
+    "candidates": [
+      "legacy",
+      "java",
+      "empty"
+    ],
+    "select": "empty",
+    "expectedSamples": 3
+  },
+  {
+    "current": "empty",
+    "candidates": [
+      "legacy"
+    ],
+    "errors": [
+      "remeasure"
+    ]
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "nativeLegacy",
+      "javaSwap"
+    ],
+    "errors": [
+      "remeasure",
+      "binding-mismatch"
+    ]
+  },
+  {
+    "current": "file",
+    "candidates": [
+      "unknown",
+      "file"
+    ],
+    "select": "file",
+    "expectedSamples": 3
+  },
+  {
+    "current": "file",
+    "candidates": [
+      "unknown",
+      "file"
+    ],
+    "explicit": true,
+    "errors": [
+      "unsupported-envelope"
+    ]
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "tampered",
+      "java"
+    ],
+    "select": "java",
+    "expectedSamples": 3
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "tampered",
+      "java"
+    ],
+    "explicit": true,
+    "errors": [
+      "integrity"
+    ]
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "descriptive",
+      "java"
+    ],
+    "select": "java",
+    "expectedSamples": 3
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "descriptive"
+    ],
+    "errors": [
+      "descriptive-only"
+    ]
+  },
+  {
+    "current": "choice",
+    "candidates": [
+      "differentAssessment",
+      "differentRevision",
+      "unresolved",
+      "choice"
+    ],
+    "select": "choice",
+    "expectedSamples": 10
+  },
+  {
+    "current": "choice",
+    "candidates": [
+      "differentAssessment",
+      "differentRevision",
+      "unresolved"
+    ],
+    "errors": [
+      "assessment-mismatch",
+      "revision-mismatch",
+      "unresolved"
+    ]
+  },
+  {
+    "current": "choice",
+    "candidates": [
+      "operational"
+    ],
+    "select": "operational",
+    "expectedSamples": 10
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "largeSwap",
+      "java"
+    ],
+    "select": "java",
+    "expectedSamples": 3
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "unrelatedBroken",
+      "unrelatedFuture",
+      "brokenHint",
+      "javaSwap"
+    ],
+    "hint": "brokenHint",
+    "errors": [
+      "invalid-yaml",
+      "binding-mismatch"
+    ]
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "unrelatedBroken",
+      "brokenHint",
+      "java"
+    ],
+    "hint": "brokenHint",
+    "select": "java",
+    "expectedSamples": 3
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "listVersion",
+      "java"
+    ],
+    "errors": [
+      "invalid-record"
+    ],
+    "explicit": true
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "listVersion",
+      "java"
+    ],
+    "errors": [
+      "invalid-record"
+    ],
+    "select": "java",
+    "expectedSamples": 3
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "listVersion"
+    ],
+    "errors": [
+      "invalid-record"
+    ]
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "mapVersion",
+      "java"
+    ],
+    "errors": [
+      "invalid-record"
+    ],
+    "explicit": true
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "mapVersion",
+      "java"
+    ],
+    "errors": [
+      "invalid-record"
+    ],
+    "select": "java",
+    "expectedSamples": 3
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "mapVersion"
+    ],
+    "errors": [
+      "invalid-record"
+    ]
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "largeSwap",
+      "largeCompatible"
+    ],
+    "select": "largeCompatible",
+    "errors": [
+      "binding-mismatch"
+    ],
+    "expectedSamples": 1000
+  },
+  {
+    "current": "java",
+    "candidates": [
+      "largeSwap",
+      "smallCompatible"
+    ],
+    "select": "smallCompatible",
+    "errors": [
+      "binding-mismatch"
+    ],
+    "expectedSamples": 1
+  }
+]

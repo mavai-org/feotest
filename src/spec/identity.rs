@@ -48,7 +48,7 @@ pub fn corpus<C: ServiceContract>(contract: &C, inputs: &[C::Input]) -> Option<S
     Some(fingerprint(&keys))
 }
 
-fn fingerprint(keys: &[Value]) -> String {
+pub fn fingerprint(keys: &[Value]) -> String {
     let document = if keys.iter().all(Value::is_string) {
         let mut strings = keys.iter().filter_map(Value::as_str).collect::<Vec<_>>();
         strings.sort_unstable();

@@ -9,6 +9,8 @@
 //! probabilistic tests (which consume them).
 
 pub mod baseline;
+mod bindings;
+pub use bindings::{JudgeBindings, JudgeSite};
 pub mod common;
 pub mod expiration;
 pub mod explore;

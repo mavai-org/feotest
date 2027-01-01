@@ -62,6 +62,7 @@ ryu-js = "1"
 serde_json_path = { version = "0.7", optional = true }
 sha2 = "0.10"
 serde_yaml = "0.9"
+jsonschema = { version = "0.47.0", default-features = false }
 statrs = "0.18"
 ureq = { version = "2", features = ["json"], optional = true }
 granit-parser = "0.0.7"
@@ -71,7 +72,6 @@ yaml_serde = { version = "0.10", optional = true }
 mavai-mock-lm = "=0.1.0"
 approx = "0.5"
 insta = { version = "1", features = ["json"] }
-jsonschema = "0.47.0"
 # The conformance coverage ledger verifies each vendored fixture file against
 # the MD5 content hash published in the oracle's manifest. The runtime `sha2`
 # dependency cannot compute MD5, so the RustCrypto `md-5` crate carries

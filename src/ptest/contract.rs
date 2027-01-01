@@ -312,7 +312,10 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
             .or_else(|| CovariateContext::from_contract(&self.contract));
         let baseline = BaselineContext {
             spec_resolver,
-            pre_resolved_spec: self.baseline_spec,
+            pre_resolved_spec: self
+                .baseline_path
+                .map(|path| SpecResolver::resolve_file(path).unwrap_or_else(|e| panic!("{e}")))
+                .or(self.baseline_spec),
             covariate_context,
         };
         let configure = |samples| {
@@ -348,6 +351,9 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
     /// one is synthesised when the plan needs a baseline (non-threshold-first
     /// approach, declared covariates, or an explicit path/dir).
     fn resolve_spec_resolver(&self) -> Option<SpecResolver> {
+        if self.baseline_path.is_some() {
+            return None;
+        }
         if let Some(resolver) = &self.spec_resolver {
             return Some(resolver.clone());
         }
@@ -359,13 +365,10 @@ impl<'a, C: ServiceContract> ContractTest<'a, C> {
             None | Some(ThresholdApproach::ThresholdFirst { .. })
         );
         let has_covariates = self.covariate_context.is_some();
-        let explicit_location = self.baseline_path.is_some() || self.baseline_dir.is_some();
+        let explicit_location = self.baseline_dir.is_some();
         if !needs_baseline && !has_covariates && !explicit_location {
             return None;
         }
-        Some(build_default_spec_resolver(
-            self.baseline_path.as_deref(),
-            self.baseline_dir.as_deref(),
-        ))
+        Some(build_default_spec_resolver(self.baseline_dir.as_deref()))
     }
 }

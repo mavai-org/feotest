@@ -1,0 +1,85 @@
+serviceContractId: museum-hours
+generatedAt: '2027-01-01T00:00:00Z'
+schemaVersion: mavai-baseline-2
+serviceName: museum-desk
+confidenceLevel: 0.95
+inputsIdentity: 05e2ab359a2a9e56ce4537b4d0f2d042c0deabb7201bc180cf4f5eefd7d329f1
+covariateProfile:
+  mavai:assessment/1: 8ab9b363708a8054faa8db3e08c63b2d026d55585700db17f44693c10ce8784f
+  judge:reference-checker: de48a6171b20
+execution:
+  samplesExecuted: 10
+  samplesPlanned: 10
+  terminationReason: COMPLETED
+cost:
+  totalTimeMs: 100
+  totalTokens: 0
+  tokens:
+  - caller: museum-desk
+    kind: service
+    model: unnamed
+    unsplit: 0
+  - caller: reference-checker
+    kind: judge
+    model: museum-v1
+    input: 220
+    output: 10
+criteria:
+  agrees:
+    mode: inferential
+    procedure: REGRESSION
+    trials: 10
+    successes: 8
+    undecided: 1
+    undecidedByCause:
+      cannot-judge: 1
+    observedPassRate: 0.8
+    wilsonLowerBound: 0.5407928
+    judgeEvidence:
+    - judge: reference-checker
+      fingerprint: de48a6171b20
+      checkIndex: 0
+      total: 10
+      examples:
+      - trial: 1
+        inputIndex: 0
+        evidence:
+          kind: choice
+          outcome: pass
+          cause: selected
+          label: pass
+          probability: 0.6
+      - trial: 2
+        inputIndex: 1
+        evidence:
+          kind: choice
+          outcome: fail
+          cause: selected
+          label: fail
+          probability: 0.8
+      - trial: 3
+        inputIndex: 0
+        evidence:
+          kind: choice
+          outcome: undecided
+          cause: tie
+      counts:
+        pass: 8
+        fail: 1
+        tie: 1
+    failureDistribution:
+    - condition: 'judge: reference-checker'
+      kind: evaluated
+      count: 1
+decisionJudgeIdentity:
+  reference-checker:
+    state: unresolved
+judgeBindings:
+  version: check-judge/1
+  sites:
+  - criterion: agrees
+    slot: 0
+    optional: false
+    judge: reference-checker
+    fingerprint: de48a6171b20
+contentFingerprint: sha256:112274b183b24d8fa0221cd9781eb3b6fd48167b44d96f616c8aa38dc3d3d139
