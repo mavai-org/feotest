@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] — 2027-01-01
+
+Declare a System One model as a criterion judge. Each selected verdict or undecided cause contributes one observation, with bounded evidence in all four run modes. Compile these declarations with feotest-build 0.4.0 and enable the decision-model runtime feature.
+
 ## [0.10.0] - 2026-12-31
 
 Compile decision-model YAML using feotest-build 0.3.0 and enable the decision-model runtime feature to measure System One outcomes.
