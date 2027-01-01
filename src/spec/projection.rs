@@ -16,6 +16,7 @@ use crate::criteria::CriterionSampleResult;
 // mavai-ref: JVI-G0R8DT$ — do not remove (resolves in mavai-orchestrator)
 pub struct SampleProjection {
     sample_index: u32,
+    passed: bool,
     input: Option<String>,
     postconditions: BTreeMap<String, PostconditionStatus>,
     execution_time_ms: u64,
@@ -60,10 +61,10 @@ impl SampleProjection {
         self.failure_detail.as_deref()
     }
 
-    /// Whether this sample succeeded (no failure detail).
+    /// Whether every criterion passed. An undecided judgement has no failure detail.
     #[must_use]
     pub const fn is_success(&self) -> bool {
-        self.failure_detail.is_none()
+        self.passed
     }
 }
 
@@ -137,6 +138,7 @@ pub fn build_projection(
 
     SampleProjection {
         sample_index,
+        passed: results.iter().all(CriterionSampleResult::passed),
         input: input_opt,
         postconditions,
         execution_time_ms,

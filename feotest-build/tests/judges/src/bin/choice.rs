@@ -144,6 +144,13 @@ fn main() {
         .run();
     let row = &measured.spec().statistics.per_criterion.as_ref().unwrap()["agrees"];
     assert_eq!((row.successes, row.failures, row.undecided), (8, 1, 1));
+    let measured_latency = measured
+        .spec()
+        .statistics
+        .latency_distribution
+        .as_ref()
+        .unwrap();
+    assert_eq!(measured_latency.latencies_ms.len(), 8);
     assert!(row.normative_judgement.is_none());
     assert_eq!(
         measured.judgements()[0].state(),
@@ -160,12 +167,30 @@ fn main() {
         Some("2027-01-01T10:00:00Z"),
     );
     assert!(xml.contains("decided-by-judge-failures"), "{xml}");
+    assert!(xml.contains(r#"<latency successful-samples="8">"#), "{xml}");
     std::fs::write(root.join("verdict.xml"), xml).unwrap();
-    assert_eq!(
-        population::explore(10, &root.join("explore"))
-            .unwrap()
-            .len(),
-        2
-    );
-    population::optimize("sweep", 10, &root.join("optimize")).unwrap();
+    let points = population::explore(10, &root.join("explore")).unwrap();
+    assert_eq!(points.len(), 2);
+    for path in points {
+        let point = feotest::spec::explore::ExplorationSpec::from_yaml(
+            &std::fs::read_to_string(path).unwrap(),
+        )
+        .unwrap();
+        check_passing_latencies(point.latency.unwrap());
+    }
+    let path = population::optimize("sweep", 10, &root.join("optimize")).unwrap();
+    let sweep = feotest::spec::optimization::OptimizationSpec::from_yaml(
+        &std::fs::read_to_string(path).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sweep.iterations.len(), 2);
+    for iteration in sweep.iterations {
+        check_passing_latencies(iteration.latency.unwrap());
+    }
+}
+
+fn check_passing_latencies(latency: feotest::spec::explore::ExplorationLatencyBlock) {
+    assert_eq!(latency.total_samples, 10);
+    assert_eq!(latency.contributing_samples, 8);
+    assert_eq!(latency.sorted_passing_latencies_ms.len(), 8);
 }
