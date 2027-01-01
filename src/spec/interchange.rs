@@ -25,6 +25,8 @@ pub struct Record {
     footprint: Option<String>,
     covariate_profile: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    decision_judge_identity: BTreeMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[serde(rename = "factorRecord")]
     factors: BTreeMap<String, String>,
     execution: ExecutionBlock,
@@ -77,6 +79,17 @@ struct Expiration {
     expires_at: String,
 }
 
+impl Expiration {
+    fn block(self, generated_at: &str) -> ExpirationBlock {
+        ExpirationBlock {
+            expires_in_days: self.expires_in_days,
+            baseline_end_time: generated_at.to_owned(),
+            expiration_date: iso8601_plus_days(generated_at, self.expires_in_days)
+                .unwrap_or(self.expires_at),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Latency {
@@ -115,6 +128,7 @@ impl Row {
         stats: CriterionStatistics,
         trials: u32,
         observational: bool,
+        compliance: bool,
         confidence: ConfidenceLevel,
     ) -> Self {
         let mut bounds = BTreeMap::new();
@@ -133,7 +147,7 @@ impl Row {
             }
             .into(),
             procedure: (!observational).then(|| {
-                if stats.normative_judgement.is_some() {
+                if compliance || stats.normative_judgement.is_some() {
                     "COMPLIANCE"
                 } else {
                     "REGRESSION"
@@ -192,6 +206,7 @@ impl From<BaselineSpec> for Record {
             confidence_level: spec.confidence_level,
             footprint: spec.footprint,
             covariate_profile: spec.covariates,
+            decision_judge_identity: spec.decision_judge_identity,
             execution: spec.execution,
             criteria: per
                 .into_iter()
@@ -200,6 +215,7 @@ impl From<BaselineSpec> for Record {
                         stats,
                         trials,
                         spec.observational.contains(&name),
+                        spec.compliance.contains(&name),
                         ConfidenceLevel::new(spec.confidence_level),
                     );
                     if let Some(evidence) = spec.evidence.get(&name) {
@@ -235,6 +251,7 @@ impl TryFrom<Record> for BaselineSpec {
         let trials = record.execution.samples_executed;
         let mut per = BTreeMap::new();
         let mut observational = BTreeSet::new();
+        let mut compliance = BTreeSet::new();
         let mut evidence = BTreeMap::new();
         for (name, row) in record.criteria {
             if row.trials != trials
@@ -242,6 +259,9 @@ impl TryFrom<Record> for BaselineSpec {
                 || row.undecided > trials - row.successes
             {
                 return Err(format!("invalid trial counts for {name}"));
+            }
+            if row.procedure.as_deref() == Some("COMPLIANCE") {
+                compliance.insert(name.clone());
             }
             match row.mode.as_str() {
                 "observational" => {
@@ -284,12 +304,7 @@ impl TryFrom<Record> for BaselineSpec {
         }
         let mut provenance = record.factors;
         let experiment_id = provenance.remove("experimentId");
-        let expiration = record.expiration.map(|e| ExpirationBlock {
-            expires_in_days: e.expires_in_days,
-            baseline_end_time: record.generated_at.clone(),
-            expiration_date: iso8601_plus_days(&record.generated_at, e.expires_in_days)
-                .unwrap_or(e.expires_at),
-        });
+        let expiration = record.expiration.map(|e| e.block(&record.generated_at));
         Ok(Self {
             confidence_level: record.confidence_level,
             schema_version: record.schema_version,
@@ -298,11 +313,13 @@ impl TryFrom<Record> for BaselineSpec {
             inputs_identity: record.inputs_identity,
             inputs: record.inputs,
             observational,
+            compliance,
             evidence,
             generated_at: record.generated_at,
             experiment_id,
             footprint: record.footprint,
             covariates: record.covariate_profile,
+            decision_judge_identity: record.decision_judge_identity,
             execution: record.execution,
             requirements: RequirementsBlock {
                 min_pass_rate: if trials == 0 {

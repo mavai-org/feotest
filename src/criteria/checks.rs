@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::criteria::criterion::Reach;
 use crate::criteria::judged::{InputCheck, JudgedPart, SubjectFailure};
 use crate::criteria::result::{CriterionSampleResult, JudgeCheck, JudgeCheckOutcome};
-use crate::judging::{Judge, JudgeDefect, JudgeFailure, JudgeRequest, Judgement, RubricUse};
+use crate::judging::{Judge, JudgeDefect, JudgeFailure, JudgeRequest, RubricUse};
 use crate::model::{ContractViolation, Outcome};
 
 type Plain<V> = Box<dyn Fn(&V) -> Outcome + Send + Sync>;
@@ -104,14 +104,16 @@ impl<'a, V> Applicable<'a, V> {
             mask: scoped.then(|| checks.iter().map(|c| c.policy().applies(input)).collect()),
         }
     }
-    fn iter(&self) -> impl Iterator<Item = &Check<V>> {
-        self.checks
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| self.mask.as_ref().is_none_or(|mask| mask[i]).then_some(c))
+    fn iter(&self) -> impl Iterator<Item = (usize, &Check<V>)> {
+        self.checks.iter().enumerate().filter_map(|(i, c)| {
+            self.mask
+                .as_ref()
+                .is_none_or(|mask| mask[i])
+                .then_some((i, c))
+        })
     }
     pub fn optional_count(&self) -> usize {
-        self.iter().filter(|c| c.policy().optional).count()
+        self.iter().filter(|(_, c)| c.policy().optional).count()
     }
 }
 /// What a criterion's checks have found on one sample so far.
@@ -191,7 +193,7 @@ pub fn run_checks<V>(
     reach: &mut Reach<'_>,
     tally: &mut Tally,
 ) -> Result<(), JudgeDefect> {
-    for check in checks.iter() {
+    for (index, check) in checks.iter() {
         match check {
             Check::Plain { name, check } => {
                 tally.deterministic(name.clone().into(), check(value));
@@ -234,6 +236,7 @@ pub fn run_checks<V>(
             Check::Judged(part) => {
                 ask(criterion, part, value, reach, tally)?;
                 if let Some(record) = tally.judge_checks.last_mut() {
+                    record.check_index = index;
                     record.identity = part.policy.identity(part.judge.name().into());
                 }
             }
@@ -245,15 +248,16 @@ pub fn run_checks<V>(
 /// Counts every judge among `checks` skipped: the value they would have
 /// judged was never made.
 pub fn skip_judges<V>(checks: &Applicable<'_, V>, tally: &mut Tally) {
-    for check in checks.iter().filter(|check| check.judge().is_none()) {
+    for (_, check) in checks.iter().filter(|(_, check)| check.judge().is_none()) {
         tally.check_states.push((
             check.policy().identity(check.name()),
             super::evidence::CheckState::Skipped,
         ));
     }
-    for check in checks.iter() {
+    for (index, check) in checks.iter() {
         if let Some(judge) = check.judge() {
             let mut record = skipped(judge.as_ref());
+            record.check_index = index;
             record.identity = check.policy().identity(check.name());
             tally.judge_checks.push(record);
         }
@@ -316,12 +320,12 @@ fn ask<V>(
         Ok(judged) => {
             let attempts = judged.attempts();
             let judgement = judged.into_judgement();
-            if let Judgement::Fail { explanation } = &judgement {
+            if judgement.verdict() == "fail" {
                 tally.condition_failure(
                     part.policy.optional,
                     ContractViolation::new(
                         part.policy.identity(judge.name().into()).name,
-                        explanation.clone(),
+                        judgement.explanation().unwrap_or("fail"),
                     ),
                 );
             }
@@ -341,18 +345,21 @@ fn ask<V>(
         outcome,
         attempts,
     );
+    record.choice = judge.is_choice();
     record.started = start;
     tally.judge_checks.push(record);
     Ok(())
 }
 
 pub fn skipped(judge: &dyn Judge) -> JudgeCheck {
-    JudgeCheck::new(
+    let mut check = JudgeCheck::new(
         judge.name().to_owned(),
         judge.fingerprint().to_owned(),
         JudgeCheckOutcome::Skipped,
         0,
-    )
+    );
+    check.choice = judge.is_choice();
+    check
 }
 
 fn needs_input(criterion: &str, check: &str) -> ! {

@@ -20,6 +20,7 @@ pub struct SpecResolver {
     spec_dir: PathBuf,
     binding: Option<(String, String)>,
     profile: Option<CovariateProfile>,
+    judge_bindings: Option<std::collections::BTreeMap<String, serde_json::Value>>,
 }
 
 impl SpecResolver {
@@ -35,6 +36,7 @@ impl SpecResolver {
             spec_dir,
             binding: None,
             profile: None,
+            judge_bindings: None,
         }
     }
 
@@ -45,6 +47,7 @@ impl SpecResolver {
             spec_dir: spec_dir.into(),
             binding: None,
             profile: None,
+            judge_bindings: None,
         }
     }
 
@@ -59,6 +62,14 @@ impl SpecResolver {
     #[must_use]
     pub fn for_profile(mut self, profile: &CovariateProfile) -> Self {
         self.profile = Some(profile.clone());
+        self
+    }
+
+    pub(crate) fn for_decision_judges(
+        mut self,
+        bindings: std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Self {
+        self.judge_bindings = Some(bindings);
         self
     }
 
@@ -192,6 +203,13 @@ impl SpecResolver {
                     .profile
                     .as_ref()
                     .is_some_and(|profile| !profile.matches_assessment(&spec.covariates))
+                {
+                    continue;
+                }
+                if self
+                    .judge_bindings
+                    .as_ref()
+                    .is_some_and(|bindings| !spec.matches_decision_bindings(bindings))
                 {
                     continue;
                 }

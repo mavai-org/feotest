@@ -55,6 +55,11 @@ pub trait ServiceContract: Send + Sync {
         None
     }
 
+    /// Public deployment binding when qualifying a decision judge as the measured service.
+    fn subject_decision_binding(&self) -> Option<(String, serde_json::Value)> {
+        None
+    }
+
     /// Informational service configuration accompanying a measured baseline.
     fn baseline_factors(&self) -> std::collections::BTreeMap<String, String> {
         std::collections::BTreeMap::new()

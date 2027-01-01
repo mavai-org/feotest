@@ -122,7 +122,7 @@ pub struct Criterion<O> {
     pub(super) design_alternative_rate: Option<f64>,
     pub(super) contract_ref: Option<String>,
     pub(super) origin: Option<crate::model::ThresholdOrigin>,
-    pub(super) judge_policies: Vec<CheckPolicy>,
+    pub(super) judge_policies: Vec<(usize, CheckPolicy)>,
     pub(super) deterministic: Vec<(Identity, CheckPolicy)>,
     pub(super) slack: Option<OptionalSlack>,
     name: String,
@@ -136,7 +136,7 @@ pub struct Criterion<O> {
 
 /// What a built criterion is made of, besides its target.
 pub struct Parts<O> {
-    pub(super) judge_policies: Vec<CheckPolicy>,
+    pub(super) judge_policies: Vec<(usize, CheckPolicy)>,
     pub(super) deterministic: Vec<(Identity, CheckPolicy)>,
     pub(super) slack: Option<OptionalSlack>,
     pub(crate) name: String,

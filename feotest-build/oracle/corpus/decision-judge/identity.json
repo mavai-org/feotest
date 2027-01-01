@@ -1,0 +1,120 @@
+{
+  "effective": {
+    "type": "decision-model",
+    "role": "judge",
+    "request-layout": "mavai-decision-judge-state/1",
+    "selection": "unique-maximum/1",
+    "deployment": "local-museum",
+    "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "provider": "fixture",
+    "model": "museum-v1",
+    "deadline-ms": 30000,
+    "questions": {
+      "agreement": {
+        "type": "choice",
+        "instructions": "Assess agreement with the reference.",
+        "labels": {
+          "pass": "Conveys the reference answer.",
+          "fail": "Omits or contradicts the reference answer.",
+          "cannot-judge": "Insufficient evidence to assess agreement."
+        }
+      }
+    }
+  },
+  "vectors": [
+    {
+      "change": "unchanged",
+      "value": null,
+      "canonical": "{\"deadline-ms\":30000,\"deployment\":\"local-museum\",\"model\":\"museum-v1\",\"provider\":\"fixture\",\"questions\":{\"agreement\":{\"instructions\":\"Assess agreement with the reference.\",\"labels\":{\"cannot-judge\":\"Insufficient evidence to assess agreement.\",\"fail\":\"Omits or contradicts the reference answer.\",\"pass\":\"Conveys the reference answer.\"},\"type\":\"choice\"}},\"request-layout\":\"mavai-decision-judge-state/1\",\"revision\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"role\":\"judge\",\"selection\":\"unique-maximum/1\",\"type\":\"decision-model\"}",
+      "fingerprint": "de48a6171b20",
+      "reuse": true
+    },
+    {
+      "change": "revision",
+      "value": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "canonical": "{\"deadline-ms\":30000,\"deployment\":\"local-museum\",\"model\":\"museum-v1\",\"provider\":\"fixture\",\"questions\":{\"agreement\":{\"instructions\":\"Assess agreement with the reference.\",\"labels\":{\"cannot-judge\":\"Insufficient evidence to assess agreement.\",\"fail\":\"Omits or contradicts the reference answer.\",\"pass\":\"Conveys the reference answer.\"},\"type\":\"choice\"}},\"request-layout\":\"mavai-decision-judge-state/1\",\"revision\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"role\":\"judge\",\"selection\":\"unique-maximum/1\",\"type\":\"decision-model\"}",
+      "fingerprint": "3aeef255ca9f",
+      "reuse": false
+    },
+    {
+      "change": "deployment",
+      "value": "other",
+      "canonical": "{\"deadline-ms\":30000,\"deployment\":\"other\",\"model\":\"museum-v1\",\"provider\":\"fixture\",\"questions\":{\"agreement\":{\"instructions\":\"Assess agreement with the reference.\",\"labels\":{\"cannot-judge\":\"Insufficient evidence to assess agreement.\",\"fail\":\"Omits or contradicts the reference answer.\",\"pass\":\"Conveys the reference answer.\"},\"type\":\"choice\"}},\"request-layout\":\"mavai-decision-judge-state/1\",\"revision\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"role\":\"judge\",\"selection\":\"unique-maximum/1\",\"type\":\"decision-model\"}",
+      "fingerprint": "62625723e230",
+      "reuse": false
+    },
+    {
+      "change": "deadline-ms",
+      "value": 30001,
+      "canonical": "{\"deadline-ms\":30001,\"deployment\":\"local-museum\",\"model\":\"museum-v1\",\"provider\":\"fixture\",\"questions\":{\"agreement\":{\"instructions\":\"Assess agreement with the reference.\",\"labels\":{\"cannot-judge\":\"Insufficient evidence to assess agreement.\",\"fail\":\"Omits or contradicts the reference answer.\",\"pass\":\"Conveys the reference answer.\"},\"type\":\"choice\"}},\"request-layout\":\"mavai-decision-judge-state/1\",\"revision\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"role\":\"judge\",\"selection\":\"unique-maximum/1\",\"type\":\"decision-model\"}",
+      "fingerprint": "5cc0e7801402",
+      "reuse": false
+    },
+    {
+      "change": "instructions",
+      "value": "Compare every detail.",
+      "canonical": "{\"deadline-ms\":30000,\"deployment\":\"local-museum\",\"model\":\"museum-v1\",\"provider\":\"fixture\",\"questions\":{\"agreement\":{\"instructions\":\"Compare every detail.\",\"labels\":{\"cannot-judge\":\"Insufficient evidence to assess agreement.\",\"fail\":\"Omits or contradicts the reference answer.\",\"pass\":\"Conveys the reference answer.\"},\"type\":\"choice\"}},\"request-layout\":\"mavai-decision-judge-state/1\",\"revision\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"role\":\"judge\",\"selection\":\"unique-maximum/1\",\"type\":\"decision-model\"}",
+      "fingerprint": "3e3af1d9e5db",
+      "reuse": false
+    },
+    {
+      "change": "meaning",
+      "value": "Missing a fact.",
+      "canonical": "{\"deadline-ms\":30000,\"deployment\":\"local-museum\",\"model\":\"museum-v1\",\"provider\":\"fixture\",\"questions\":{\"agreement\":{\"instructions\":\"Assess agreement with the reference.\",\"labels\":{\"cannot-judge\":\"Insufficient evidence to assess agreement.\",\"fail\":\"Missing a fact.\",\"pass\":\"Conveys the reference answer.\"},\"type\":\"choice\"}},\"request-layout\":\"mavai-decision-judge-state/1\",\"revision\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"role\":\"judge\",\"selection\":\"unique-maximum/1\",\"type\":\"decision-model\"}",
+      "fingerprint": "74d5ec2eff56",
+      "reuse": false
+    },
+    {
+      "change": "request-layout",
+      "value": "future-layout",
+      "canonical": "{\"deadline-ms\":30000,\"deployment\":\"local-museum\",\"model\":\"museum-v1\",\"provider\":\"fixture\",\"questions\":{\"agreement\":{\"instructions\":\"Assess agreement with the reference.\",\"labels\":{\"cannot-judge\":\"Insufficient evidence to assess agreement.\",\"fail\":\"Omits or contradicts the reference answer.\",\"pass\":\"Conveys the reference answer.\"},\"type\":\"choice\"}},\"request-layout\":\"future-layout\",\"revision\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"role\":\"judge\",\"selection\":\"unique-maximum/1\",\"type\":\"decision-model\"}",
+      "fingerprint": "7e76a396b178",
+      "reuse": false
+    },
+    {
+      "change": "retry",
+      "value": {
+        "attempts": 2,
+        "delay-ms": 0
+      },
+      "canonical": "{\"deadline-ms\":30000,\"deployment\":\"local-museum\",\"model\":\"museum-v1\",\"provider\":\"fixture\",\"questions\":{\"agreement\":{\"instructions\":\"Assess agreement with the reference.\",\"labels\":{\"cannot-judge\":\"Insufficient evidence to assess agreement.\",\"fail\":\"Omits or contradicts the reference answer.\",\"pass\":\"Conveys the reference answer.\"},\"type\":\"choice\"}},\"request-layout\":\"mavai-decision-judge-state/1\",\"revision\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"role\":\"judge\",\"selection\":\"unique-maximum/1\",\"type\":\"decision-model\"}",
+      "fingerprint": "de48a6171b20",
+      "reuse": true
+    },
+    {
+      "change": "pacing",
+      "value": {},
+      "canonical": "{\"deadline-ms\":30000,\"deployment\":\"local-museum\",\"model\":\"museum-v1\",\"provider\":\"fixture\",\"questions\":{\"agreement\":{\"instructions\":\"Assess agreement with the reference.\",\"labels\":{\"cannot-judge\":\"Insufficient evidence to assess agreement.\",\"fail\":\"Omits or contradicts the reference answer.\",\"pass\":\"Conveys the reference answer.\"},\"type\":\"choice\"}},\"request-layout\":\"mavai-decision-judge-state/1\",\"revision\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"role\":\"judge\",\"selection\":\"unique-maximum/1\",\"type\":\"decision-model\"}",
+      "fingerprint": "de48a6171b20",
+      "reuse": true
+    },
+    {
+      "change": "report-version",
+      "value": "future",
+      "canonical": "{\"deadline-ms\":30000,\"deployment\":\"local-museum\",\"model\":\"museum-v1\",\"provider\":\"fixture\",\"questions\":{\"agreement\":{\"instructions\":\"Assess agreement with the reference.\",\"labels\":{\"cannot-judge\":\"Insufficient evidence to assess agreement.\",\"fail\":\"Omits or contradicts the reference answer.\",\"pass\":\"Conveys the reference answer.\"},\"type\":\"choice\"}},\"request-layout\":\"mavai-decision-judge-state/1\",\"revision\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"role\":\"judge\",\"selection\":\"unique-maximum/1\",\"type\":\"decision-model\"}",
+      "fingerprint": "de48a6171b20",
+      "reuse": true
+    },
+    {
+      "change": "reference",
+      "value": "17:00",
+      "canonical": "{\"deadline-ms\":30000,\"deployment\":\"local-museum\",\"model\":\"museum-v1\",\"provider\":\"fixture\",\"questions\":{\"agreement\":{\"instructions\":\"Assess agreement with the reference.\",\"labels\":{\"cannot-judge\":\"Insufficient evidence to assess agreement.\",\"fail\":\"Omits or contradicts the reference answer.\",\"pass\":\"Conveys the reference answer.\"},\"type\":\"choice\"}},\"request-layout\":\"mavai-decision-judge-state/1\",\"revision\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"role\":\"judge\",\"selection\":\"unique-maximum/1\",\"type\":\"decision-model\"}",
+      "fingerprint": "de48a6171b20",
+      "reuse": false
+    },
+    {
+      "change": "revision",
+      "value": null,
+      "canonical": null,
+      "fingerprint": null,
+      "reuse": false
+    },
+    {
+      "change": "deployment",
+      "value": null,
+      "canonical": null,
+      "fingerprint": null,
+      "reuse": false
+    }
+  ]
+}

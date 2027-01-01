@@ -1,0 +1,101 @@
+[
+  {
+    "exchange": {
+      "input": "Wann schließt das Café?",
+      "response": "Heute um \"sechs\".\nÀ bientôt!",
+      "rubric": "18:00"
+    },
+    "state": "{\"input\":\"Wann schließt das Café?\",\"response\":\"Heute um \\\"sechs\\\".\\nÀ bientôt!\",\"rubric\":\"18:00\"}",
+    "stateSha256": "f55a877d6a3661ecad5511d5dca1a4af2edcfbeb113f6149f5f7f63c8aed8381",
+    "request": {
+      "model": "museum-v1",
+      "state": "{\"input\":\"Wann schließt das Café?\",\"response\":\"Heute um \\\"sechs\\\".\\nÀ bientôt!\",\"rubric\":\"18:00\"}",
+      "questions": {
+        "agreement": {
+          "type": "choice",
+          "instructions": "Assess agreement with the reference.",
+          "criteria": {
+            "pass": "Conveys the reference answer.",
+            "fail": "Omits or contradicts the reference answer.",
+            "cannot-judge": "Insufficient evidence to assess agreement."
+          }
+        }
+      }
+    },
+    "requestSha256": "93af158bba62873003c50b3ffb4d49c965a8292e9c1deaa850c94d05e8802a94"
+  },
+  {
+    "exchange": {
+      "input": "Open?",
+      "response": "Yes."
+    },
+    "state": "{\"input\":\"Open?\",\"response\":\"Yes.\"}",
+    "stateSha256": "24f7dd2bcea24da7be51591621fb7efa3ccaeaa71fe2116fa94c289605519fae",
+    "request": {
+      "model": "museum-v1",
+      "state": "{\"input\":\"Open?\",\"response\":\"Yes.\"}",
+      "questions": {
+        "agreement": {
+          "type": "choice",
+          "instructions": "Assess agreement with the reference.",
+          "criteria": {
+            "pass": "Conveys the reference answer.",
+            "fail": "Omits or contradicts the reference answer.",
+            "cannot-judge": "Insufficient evidence to assess agreement."
+          }
+        }
+      }
+    },
+    "requestSha256": "313b100a8bba836cd5a9fac58b3c0d7e6362a84e218bd603b2bc29e021c5a2b4"
+  },
+  {
+    "exchange": {
+      "input": "List hours",
+      "response": "[\"09:00\",\"18:00\"]",
+      "rubric": ""
+    },
+    "state": "{\"input\":\"List hours\",\"response\":\"[\\\"09:00\\\",\\\"18:00\\\"]\",\"rubric\":\"\"}",
+    "stateSha256": "3d611bec04f5355b5dc0c6f21f71ac3c401ee8872d4c9e98c2589b6fffce3128",
+    "request": {
+      "model": "museum-v1",
+      "state": "{\"input\":\"List hours\",\"response\":\"[\\\"09:00\\\",\\\"18:00\\\"]\",\"rubric\":\"\"}",
+      "questions": {
+        "agreement": {
+          "type": "choice",
+          "instructions": "Assess agreement with the reference.",
+          "criteria": {
+            "pass": "Conveys the reference answer.",
+            "fail": "Omits or contradicts the reference answer.",
+            "cannot-judge": "Insufficient evidence to assess agreement."
+          }
+        }
+      }
+    },
+    "requestSha256": "ee1157f3ff47f58423368014099823efab0c2f7182ad5c22e250300a10927fcb"
+  },
+  {
+    "exchange": {
+      "input": "Open on Monday?",
+      "response": "Every Monday.",
+      "rubric": "Closed on Mondays."
+    },
+    "state": "{\"input\":\"Open on Monday?\",\"response\":\"Every Monday.\",\"rubric\":\"Closed on Mondays.\"}",
+    "stateSha256": "61db6b7e4c10626ba26ddb276af6f1839991ef4fc706b15d77810c7045d83713",
+    "request": {
+      "model": "museum-v1",
+      "state": "{\"input\":\"Open on Monday?\",\"response\":\"Every Monday.\",\"rubric\":\"Closed on Mondays.\"}",
+      "questions": {
+        "agreement": {
+          "type": "choice",
+          "instructions": "Assess agreement with the reference.",
+          "criteria": {
+            "pass": "Conveys the reference answer.",
+            "fail": "Omits or contradicts the reference answer.",
+            "cannot-judge": "Insufficient evidence to assess agreement."
+          }
+        }
+      }
+    },
+    "requestSha256": "a149a1b4b6ecd9fc9d3d1db50f5370b55304247147fd9ade0acd541b6afb4ebb"
+  }
+]

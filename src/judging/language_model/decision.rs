@@ -15,6 +15,7 @@ use crate::{
 };
 
 /// A compiled choice declaration. Labels and instructions are sent with every state.
+#[derive(Clone, Copy)]
 pub struct ChoiceConfig {
     /// Public provider profile.
     pub provider: &'static str,
@@ -34,30 +35,51 @@ pub struct ChoiceConfig {
     pub delay_ms: u64,
 }
 
-fn profile(provider: &str, pinned: Option<&str>) -> Result<(String, String), Defect> {
+fn profile_entry(provider: &str) -> Result<Value, Defect> {
     let raw = std::env::var("MAVAI_SYSTEM_ONE_PROFILES")
         .map_err(|_| Defect::new("missing System One deployment profiles"))?;
-    let profiles: Value = serde_json::from_str(&raw)
+    let mut profiles: Value = serde_json::from_str(&raw)
         .map_err(|_| Defect::new("invalid System One deployment profiles"))?;
+    profiles
+        .get_mut(provider)
+        .filter(|v| v.is_object())
+        .map(Value::take)
+        .ok_or_else(|| Defect::new("missing System One deployment profile"))
+}
+
+fn public_deployment(entry: &Value) -> Result<Option<&str>, Defect> {
+    match entry.get("deployment") {
+        None => Ok(None),
+        Some(Value::String(name)) if name.is_empty() => Ok(None),
+        Some(Value::String(name))
+            if name.len() <= 128
+                && name
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphanumeric())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b)) =>
+        {
+            Ok(Some(name))
+        }
+        _ => Err(Defect::new("invalid System One deployment identifier")),
+    }
+}
+
+fn profile(provider: &str, pinned: Option<&str>) -> Result<(String, String), Defect> {
+    let entry = profile_entry(provider)?;
     if let Some(model) = pinned {
-        let revisions = profiles[provider]["pinned-revisions"].as_array();
+        let revisions = entry["pinned-revisions"].as_array();
         if !revisions.is_some_and(|list| list.iter().any(|v| v.as_str() == Some(model))) {
             return Err(Defect::new(
                 "decision measurement requires a pinned revision",
             ));
         }
     }
-    let name = profiles[provider]["deployment"]
-        .as_str()
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 128
-                && s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
-        })
-        .ok_or_else(|| Defect::new("invalid System One deployment identifier"))?;
-    let url = profiles[provider]["url"]
+    let name = public_deployment(&entry)?
+        .ok_or_else(|| Defect::new("missing System One deployment identifier"))?;
+    let url = entry["url"]
         .as_str()
         .ok_or_else(|| Defect::new("missing System One endpoint"))?;
     Ok((name.into(), url.into()))
@@ -179,15 +201,37 @@ fn decode(raw: &str, c: &ChoiceConfig) -> Result<(String, &'static str, u64, u64
     ))
 }
 
+impl ChoiceConfig {
+    fn question(&self, labels_field: &str) -> Value {
+        let labels: BTreeMap<_, _> = self.labels.iter().copied().collect();
+        json!({self.question:{"type":"choice","instructions":self.instructions,labels_field:labels}})
+    }
+
+    fn send(&self, state: &str, agent: &ureq::Agent, url: &str) -> (Result<String, Failed>, u32) {
+        let body = json!({"model":self.model,"state":state,"questions":self.question("criteria")})
+            .to_string();
+        let policy = RetryPolicy {
+            attempts: self.attempts,
+            delay: Duration::from_millis(self.delay_ms),
+        };
+        with_retry(Some(policy), || {
+            post_text(
+                agent,
+                url,
+                &[("Content-Type", "application/json".into())],
+                &body,
+                Duration::from_millis(self.deadline_ms),
+            )
+        })
+    }
+}
+
 /// Build the generated contract's typed text invocation.
 pub fn choice_service(c: ChoiceConfig) -> impl Fn(&str, &mut Cost) -> Result<String, InvokeError> {
     let deployment = profile(c.provider, None);
     let pinned = profile(c.provider, Some(c.model));
     let deadline = Duration::from_millis(c.deadline_ms);
     let agent = ureq::AgentBuilder::new().timeout(deadline).build();
-    let criteria: BTreeMap<_, _> = c.labels.iter().copied().collect();
-    let question =
-        json!({c.question:{"type":"choice","instructions":c.instructions,"criteria":criteria}});
     move |state, cost| {
         let configured = if cost.capture_decision {
             &pinned
@@ -195,20 +239,7 @@ pub fn choice_service(c: ChoiceConfig) -> impl Fn(&str, &mut Cost) -> Result<Str
             &deployment
         };
         let (_, url) = configured.as_ref().map_err(Clone::clone)?;
-        let body = json!({"model":c.model,"state":state,"questions":question}).to_string();
-        let policy = RetryPolicy {
-            attempts: c.attempts,
-            delay: Duration::from_millis(c.delay_ms),
-        };
-        let (reply, attempts) = with_retry(Some(policy), || {
-            post_text(
-                &agent,
-                url,
-                &[("Content-Type", "application/json".into())],
-                &body,
-                deadline,
-            )
-        });
+        let (reply, attempts) = c.send(state, &agent, url);
         let raw = reply.map_err(|f| match f {
             Failed::Rejected { status, detail } => {
                 InvokeError::Defect(Defect::new(detail).with_status(status))
@@ -273,3 +304,6 @@ mod tests {
         }
     }
 }
+
+mod judge;
+pub use judge::ChoiceJudge;

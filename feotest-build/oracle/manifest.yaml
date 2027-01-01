@@ -35,6 +35,7 @@ covers:
   - mavai-services/1
 
 categories:
+  decision-judge-profile: { spec: "MAVAI-SERVICES-FORMAT.md §II.3 (decision judge role)", refusal: semantic }
   decision-configuration: { spec: "MAVAI-SERVICES-FORMAT.md (decision-model)", refusal: structural }
   binding-shape: { spec: "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", refusal: structural }
   binding-missing: { spec: "MAVAI-CONTRACT-FORMAT.md (input-bound criterion operands)", refusal: semantic }
@@ -387,3 +388,7 @@ corpus:
   - { file: decision-invalid-initial.yaml, format: mavai-services/1, outcome: refused, category: decision-configuration }
   - { file: decision-repeated-point.yaml, format: mavai-services/1, outcome: refused, category: exploration-duplicate-point }
   - { file: contract-ticket-routing.yaml, format: mavai-contract/1, outcome: loads, spec: "MAVAI-SERVICES-FORMAT.md (decision-model)", services: decision-router.yaml }
+  - { file: museum-choice-services.yaml, format: mavai-services/1, outcome: loads, requires: [type:fixture-desk], spec: "MAVAI-SERVICES-FORMAT.md §II.3 (decision judge role)" }
+  - { file: museum-choice-contract.yaml, format: mavai-contract/1, outcome: loads, requires: [type:fixture-desk], spec: "MAVAI-SERVICES-FORMAT.md §II.3 (decision judge role)", services: museum-choice-services.yaml }
+  - { file: museum-choice-qualification.yaml, format: mavai-contract/1, outcome: loads, requires: [type:fixture-desk], spec: "MAVAI-SERVICES-FORMAT.md §II.3 (decision judge role)", services: museum-choice-services.yaml }
+  - { file: decision-router-as-judge.yaml, format: mavai-contract/1, outcome: refused, category: decision-judge-profile, services: decision-router.yaml }

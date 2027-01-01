@@ -1,0 +1,98 @@
+[
+  {
+    "id": "matching",
+    "baselineState": "verified",
+    "currentState": "verified",
+    "declared": "museum-v1",
+    "returned": "museum-v1",
+    "baselineRevision": "sha-a",
+    "verifiedRevision": "sha-a",
+    "dispatch": true,
+    "result": "eligible",
+    "returnedRevision": "sha-a"
+  },
+  {
+    "id": "changed-revision",
+    "baselineState": "verified",
+    "currentState": "verified",
+    "declared": "museum-v1",
+    "returned": "museum-v1",
+    "baselineRevision": "sha-a",
+    "verifiedRevision": "sha-b",
+    "dispatch": false,
+    "result": "remeasure",
+    "returnedRevision": null
+  },
+  {
+    "id": "alias-only",
+    "baselineState": "verified",
+    "currentState": "unresolved",
+    "declared": "museum-v1",
+    "returned": "museum-v1",
+    "baselineRevision": "sha-a",
+    "verifiedRevision": null,
+    "dispatch": false,
+    "result": "unresolved",
+    "returnedRevision": null
+  },
+  {
+    "id": "measured-unresolved",
+    "baselineState": "unresolved",
+    "currentState": "verified",
+    "declared": "museum-v1",
+    "returned": "museum-v1",
+    "baselineRevision": null,
+    "verifiedRevision": "sha-a",
+    "dispatch": false,
+    "result": "unresolved",
+    "returnedRevision": null
+  },
+  {
+    "id": "both-unresolved",
+    "baselineState": "unresolved",
+    "currentState": "unresolved",
+    "declared": "museum-v1",
+    "returned": "museum-v1",
+    "baselineRevision": null,
+    "verifiedRevision": null,
+    "dispatch": false,
+    "result": "unresolved",
+    "returnedRevision": null
+  },
+  {
+    "id": "wire-mismatch",
+    "baselineState": "verified",
+    "currentState": "verified",
+    "declared": "museum-v1",
+    "returned": "other",
+    "baselineRevision": "sha-a",
+    "verifiedRevision": "sha-a",
+    "dispatch": true,
+    "result": "identity-defect",
+    "returnedRevision": "sha-a"
+  },
+  {
+    "id": "wire-revision-mismatch",
+    "baselineState": "verified",
+    "currentState": "verified",
+    "declared": "museum-v1",
+    "returned": "museum-v1",
+    "baselineRevision": "sha-a",
+    "verifiedRevision": "sha-a",
+    "dispatch": true,
+    "result": "identity-defect",
+    "returnedRevision": "sha-b"
+  },
+  {
+    "id": "preverified-model-echo",
+    "baselineState": "verified",
+    "currentState": "verified",
+    "declared": "museum-v1",
+    "returned": "museum-v1",
+    "baselineRevision": "sha-a",
+    "verifiedRevision": "sha-a",
+    "dispatch": true,
+    "result": "eligible",
+    "returnedRevision": null
+  }
+]

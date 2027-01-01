@@ -32,6 +32,8 @@ pub struct JudgeActivity {
     errors: Vec<JudgeError>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failed_trials: Vec<JudgeFailedTrial>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) choice_checks: Vec<crate::criteria::choice_evidence::ChoiceCheckEvidence>,
 }
 
 impl JudgeActivity {
@@ -52,6 +54,7 @@ impl JudgeActivity {
                 undelivered_by_cause: BTreeMap::new(),
                 errors: Vec::new(),
                 failed_trials: Vec::new(),
+                choice_checks: Vec::new(),
             };
         };
         let asked = counts.pass() + counts.fail() + counts.cannot_judge() + counts.undelivered();
@@ -74,6 +77,7 @@ impl JudgeActivity {
                 .collect(),
             errors: counts.errors().to_vec(),
             failed_trials: counts.failed_trials().to_vec(),
+            choice_checks: counts.choice_checks.values().cloned().collect(),
         }
     }
 
@@ -157,7 +161,11 @@ impl JudgeActivity {
     /// out.
     #[must_use]
     pub fn failed_elided(&self) -> u32 {
-        elided(self.failed, self.failed_trials.len())
+        if self.choice_checks.is_empty() {
+            elided(self.failed, self.failed_trials.len())
+        } else {
+            0
+        }
     }
 }
 

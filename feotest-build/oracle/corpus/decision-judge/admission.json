@@ -1,0 +1,68 @@
+[
+  {
+    "id": "exact",
+    "role": "judge",
+    "change": "none",
+    "valid": true
+  },
+  {
+    "id": "qualification",
+    "role": "qualification",
+    "change": "none",
+    "valid": true
+  },
+  {
+    "id": "renamed",
+    "role": "judge",
+    "change": "question-name",
+    "valid": true
+  },
+  {
+    "id": "router-subject",
+    "role": "subject",
+    "change": "route-labels",
+    "valid": true
+  },
+  {
+    "id": "router-judge",
+    "role": "judge",
+    "change": "route-labels",
+    "valid": false
+  },
+  {
+    "id": "missing-label",
+    "role": "judge",
+    "change": "missing-label",
+    "valid": false
+  },
+  {
+    "id": "extra-label",
+    "role": "judge",
+    "change": "extra-label",
+    "valid": false
+  },
+  {
+    "id": "wrong-type",
+    "role": "judge",
+    "change": "wrong-type",
+    "valid": false
+  },
+  {
+    "id": "unknown-service",
+    "role": "judge",
+    "change": "unresolved",
+    "valid": false
+  },
+  {
+    "id": "rubric-missing",
+    "role": "judge",
+    "change": "unbound",
+    "valid": false
+  },
+  {
+    "id": "wrong-exchange",
+    "role": "qualification",
+    "change": "route-labels",
+    "valid": false
+  }
+]

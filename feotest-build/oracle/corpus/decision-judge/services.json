@@ -1,0 +1,28 @@
+{
+  "format": "mavai-services/1",
+  "services": {
+    "museum-desk": {
+      "type": "fixture-desk",
+      "configuration": {}
+    },
+    "reference-checker": {
+      "type": "decision-model",
+      "configuration": {
+        "provider": "fixture",
+        "model": "museum-v1",
+        "deadline-ms": 30000,
+        "questions": {
+          "agreement": {
+            "type": "choice",
+            "instructions": "Assess agreement with the reference.",
+            "labels": {
+              "pass": "Conveys the reference answer.",
+              "fail": "Omits or contradicts the reference answer.",
+              "cannot-judge": "Insufficient evidence to assess agreement."
+            }
+          }
+        }
+      }
+    }
+  }
+}

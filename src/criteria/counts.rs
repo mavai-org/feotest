@@ -67,6 +67,7 @@ pub struct JudgeCounts {
     attempts: u64,
     errors: Vec<JudgeError>,
     failed_trials: Vec<JudgeFailedTrial>,
+    pub(crate) choice_checks: BTreeMap<usize, super::choice_evidence::ChoiceCheckEvidence>,
 }
 
 impl JudgeCounts {
@@ -82,12 +83,24 @@ impl JudgeCounts {
             attempts: 0,
             errors: Vec::new(),
             failed_trials: Vec::new(),
+            choice_checks: BTreeMap::new(),
         }
     }
 
     fn record(&mut self, check: &JudgeCheck, position: TrialPosition) {
         self.attempts += u64::from(check.attempts());
+        if check.choice {
+            self.choice_checks
+                .entry(check.check_index)
+                .or_insert_with(|| super::choice_evidence::ChoiceCheckEvidence::new(check))
+                .record(check, position);
+        }
         match check.outcome() {
+            JudgeCheckOutcome::Judged(j @ Judgement::Choice(_)) => match j.verdict() {
+                "pass" => self.pass += 1,
+                "fail" => self.fail += 1,
+                _ => self.cannot_judge += 1,
+            },
             JudgeCheckOutcome::Judged(Judgement::Pass { .. }) => self.pass += 1,
             JudgeCheckOutcome::Judged(Judgement::Fail { explanation }) => {
                 self.fail += 1;
@@ -239,6 +252,23 @@ impl CriterionCounts {
                 });
             self.judges[index].record(check, position);
         }
+    }
+
+    pub(crate) fn choice_evidence(&self) -> Option<serde_yaml::Value> {
+        let mut groups: Vec<_> = self
+            .judges
+            .iter()
+            .flat_map(|j| j.choice_checks.values())
+            .collect();
+        groups.sort_by_key(|g| g.check_index);
+        (!groups.is_empty()).then(|| {
+            serde_yaml::Value::Sequence(
+                groups
+                    .into_iter()
+                    .map(super::choice_evidence::ChoiceCheckEvidence::yaml_group)
+                    .collect(),
+            )
+        })
     }
 
     /// The criterion this tally belongs to.

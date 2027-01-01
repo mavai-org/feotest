@@ -27,13 +27,15 @@ use crate::statistics::decision::{Verdict, evaluate_compliance};
 use crate::statistics::feasibility;
 use crate::statistics::types::ConfidenceLevel;
 
-/// The three-valued state of one normative judgement.
+/// The evidence state of one normative judgement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JudgementState {
     /// The run's evidence clears the stipulated threshold.
     Met,
     /// The run's evidence does not clear the stipulated threshold.
     Failed,
+    /// Counting all undecided trials as passes changes the threshold decision.
+    Inconclusive,
     /// The run's sample count cannot support the stipulated threshold at the
     /// judgement confidence, even with a perfect observation.
     Unsupportable {
@@ -103,8 +105,9 @@ impl NormativeJudgement {
 
     /// Converts the judgement into its baseline-spec marker.
     #[must_use]
-    pub(crate) const fn to_spec_block(&self) -> NormativeJudgementBlock {
+    pub(crate) const fn to_spec_block(&self) -> Option<NormativeJudgementBlock> {
         let (state, feasible_minimum_samples) = match self.state {
+            JudgementState::Inconclusive => return None,
             JudgementState::Met => (NormativeJudgementState::Met, None),
             JudgementState::Failed => (NormativeJudgementState::Failed, None),
             JudgementState::Unsupportable {
@@ -114,12 +117,12 @@ impl NormativeJudgement {
                 Some(feasible_minimum_samples),
             ),
         };
-        NormativeJudgementBlock {
+        Some(NormativeJudgementBlock {
             state,
             stipulated_threshold: self.stipulated_threshold,
             confidence: self.confidence,
             feasible_minimum_samples,
-        }
+        })
     }
 }
 
@@ -127,6 +130,10 @@ impl fmt::Display for NormativeJudgement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let confidence_pct = self.confidence * 100.0;
         match self.state {
+            JudgementState::Inconclusive => write!(
+                f,
+                "normative judgement: INCONCLUSIVE — counting the undecided trials as failures or passes gives different threshold decisions"
+            ),
             JudgementState::Met => write!(
                 f,
                 "normative judgement: MET — the {confidence_pct:.0}%-confident lower bound \
@@ -187,9 +194,9 @@ fn judge_criterion(
     confidence: ConfidenceLevel,
 ) -> NormativeJudgement {
     let alpha = confidence.alpha();
-    let (pass, total) = counts
-        .get(name)
-        .map_or((0, 0), |tally| (tally.pass(), tally.total()));
+    let (pass, total, undecided) = counts.get(name).map_or((0, 0, 0), |tally| {
+        (tally.pass(), tally.trials(), tally.undecided())
+    });
 
     let observed_rate = (total > 0).then(|| f64::from(pass) / f64::from(total));
     let decision = (total > 0).then(|| evaluate_compliance(pass, total, stipulated, alpha));
@@ -199,6 +206,11 @@ fn judge_criterion(
         Some(decision) if decision.pass_possible() => {
             if decision.verdict() == Verdict::Pass {
                 JudgementState::Met
+            } else if undecided > 0
+                && evaluate_compliance(pass + undecided, total, stipulated, alpha).verdict()
+                    == Verdict::Pass
+            {
+                JudgementState::Inconclusive
             } else {
                 JudgementState::Failed
             }
@@ -352,7 +364,7 @@ mod tests {
             &counts,
             ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
         );
-        let block = judgements[0].to_spec_block();
+        let block = judgements[0].to_spec_block().unwrap();
         assert_eq!(block.state, NormativeJudgementState::Failed);
         assert!((block.stipulated_threshold - 0.9).abs() < 1e-12);
         assert!((block.confidence - 0.95).abs() < 1e-12);
@@ -368,7 +380,7 @@ mod tests {
             &counts,
             ConfidenceLevel::new(defaults::DEFAULT_CONFIDENCE),
         );
-        let block = judgements[0].to_spec_block();
+        let block = judgements[0].to_spec_block().unwrap();
         assert_eq!(block.state, NormativeJudgementState::Unsupportable);
         assert!(block.feasible_minimum_samples.unwrap() > 5);
     }

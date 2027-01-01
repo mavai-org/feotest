@@ -60,20 +60,31 @@ impl CheckedContract {
             .iter()
             .find(|(k, _)| k == "provider")
             .map_or("", |(_, v)| v.as_str());
-        let endpoint_decl = decision.then(|| {
+        let subject_endpoint = decision && !calibrates;
+        let endpoint_decl = subject_endpoint.then(|| {
             quote::quote!(CovariateDeclaration::new(
                 "endpoint",
                 CovariateCategory::Configuration
             ),)
         });
-        let endpoint=decision.then(|| quote::quote!(.put("endpoint",::feotest::judging::deployment_id(#provider).expect("invalid decision-model deployment"))));
+        let endpoint=subject_endpoint.then(|| quote::quote!(.put("endpoint",::feotest::judging::deployment_id(#provider).expect("invalid decision-model deployment"))));
         let (factor_declarations, factor_profile, provenance) = if self.assessment.is_some()
             && !decision
         {
             let record = quote::quote!(fn baseline_factors(&self) -> ::std::collections::BTreeMap<String,String> {
                 [("serviceType".to_owned(),#kind.to_owned()), #((#factor_names.to_owned(), #factor_values.to_string())),*].into()
             });
-            (None, None, Some(record))
+            let decl = self.criteria.choice_judged.then(|| {
+                quote::quote!(CovariateDeclaration::new(
+                    "serviceType",
+                    CovariateCategory::Configuration
+                ),)
+            });
+            let profile = self
+                .criteria
+                .choice_judged
+                .then(|| quote::quote!(.put("serviceType",#kind)));
+            (decl, profile, Some(record))
         } else {
             (
                 Some(
@@ -85,7 +96,19 @@ impl CheckedContract {
                 None,
             )
         };
-        quote::quote! { #provenance
+        let binding = (calibrates && decision).then(|| {
+            quote::quote!(
+                fn subject_decision_binding(
+                    &self,
+                ) -> Option<(String, ::feotest::service_contract::InputIdentity)> {
+                    use ::feotest::judging::Judge;
+                    self.judge
+                        .decision_binding()
+                        .map(|b| (self.judge.name().to_owned(), b))
+                }
+            )
+        });
+        quote::quote! { #binding #provenance
                 fn covariates(&self) -> ::std::vec::Vec<::feotest::service_contract::CovariateDeclaration> {
                     use ::feotest::service_contract::{CovariateCategory, CovariateDeclaration};
                     ::std::vec![#endpoint_decl #factor_declarations #assessment_decl #declaration #(CovariateDeclaration::new(#computed_keys,CovariateCategory::Configuration)),*]
@@ -260,10 +283,15 @@ impl ServiceBinding {
             service.signature,
             super::inputs::Signature::Exchange
         ) {
+            let judge_type = if service.kind == "decision-model" {
+                quote::quote!(::feotest::judging::ChoiceJudge)
+            } else {
+                quote::quote!(::feotest::judging::LanguageModelJudge)
+            };
             (
                 syn::parse_quote!(
                     pub struct Contract {
-                        #value_field judge: ::std::sync::Arc<::feotest::judging::LanguageModelJudge>,
+                        #value_field judge: ::std::sync::Arc<#judge_type>,
                     }
                 ),
                 syn::parse_quote!(#invoker(&self.judge,#(#call_args,)*cost)),

@@ -1,0 +1,133 @@
+[
+  {
+    "id": "definite-failure",
+    "slack": 0,
+    "criteria": [
+      {
+        "checks": [
+          {
+            "judge": "reference-checker",
+            "source": "criterion",
+            "outcome": "fail",
+            "optional": false
+          },
+          {
+            "judge": "second-checker",
+            "source": "criterion",
+            "outcome": "pass",
+            "optional": false
+          }
+        ],
+        "outcomes": [
+          "fail",
+          "skipped"
+        ],
+        "calls": [
+          "reference-checker"
+        ],
+        "result": "fail"
+      },
+      {
+        "checks": [
+          {
+            "judge": "second-checker",
+            "source": "criterion",
+            "outcome": "pass",
+            "optional": false
+          }
+        ],
+        "outcomes": [
+          "pass"
+        ],
+        "calls": [
+          "second-checker"
+        ],
+        "result": "pass"
+      }
+    ]
+  },
+  {
+    "id": "sparse-legacy-present",
+    "slack": 0,
+    "criteria": [
+      {
+        "checks": [
+          {
+            "judge": "reference-checker",
+            "source": "criterion",
+            "outcome": "pass",
+            "optional": false
+          },
+          {
+            "judge": "reference-checker",
+            "source": "legacy-input",
+            "outcome": "undecided",
+            "optional": false
+          }
+        ],
+        "outcomes": [
+          "pass",
+          "undecided"
+        ],
+        "calls": [
+          "reference-checker",
+          "reference-checker"
+        ],
+        "result": "undecided"
+      }
+    ]
+  },
+  {
+    "id": "sparse-legacy-absent",
+    "slack": 0,
+    "criteria": [
+      {
+        "checks": [
+          {
+            "judge": "reference-checker",
+            "source": "criterion",
+            "outcome": "pass",
+            "optional": false
+          }
+        ],
+        "outcomes": [
+          "pass"
+        ],
+        "calls": [
+          "reference-checker"
+        ],
+        "result": "pass"
+      }
+    ]
+  },
+  {
+    "id": "optional-fail-within-slack",
+    "slack": 1,
+    "criteria": [
+      {
+        "checks": [
+          {
+            "judge": null,
+            "source": "criterion",
+            "outcome": "fail",
+            "optional": true
+          },
+          {
+            "judge": "second-checker",
+            "source": "criterion",
+            "outcome": "pass",
+            "optional": false
+          }
+        ],
+        "outcomes": [
+          "fail",
+          "pass"
+        ],
+        "calls": [
+          "second-checker"
+        ],
+        "result": "pass"
+      }
+    ]
+  }
+]

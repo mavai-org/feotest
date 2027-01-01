@@ -1,0 +1,7 @@
+format: mavai-contract/1
+contract: decision-router-as-judge
+service: ticket-router
+criteria:
+  - name: agrees
+    judge: ticket-router
+inputs: ["A routing request"]

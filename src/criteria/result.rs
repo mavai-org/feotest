@@ -31,6 +31,8 @@ pub enum JudgeCheckOutcome {
 /// One judged check's result on one sample.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JudgeCheck {
+    pub(crate) check_index: usize,
+    pub(crate) choice: bool,
     pub(super) selection_failed: bool,
     pub(crate) started: Option<std::time::Instant>,
     pub(super) identity: super::policy::Identity,
@@ -48,6 +50,8 @@ impl JudgeCheck {
         attempts: u32,
     ) -> Self {
         Self {
+            check_index: 0,
+            choice: false,
             selection_failed: false,
             started: None,
             identity: judge.clone().into(),
@@ -84,12 +88,9 @@ impl JudgeCheck {
 
     /// Whether the judge left the trial undecided.
     #[must_use]
-    pub const fn undecided(&self) -> bool {
-        matches!(
-            self.outcome,
-            JudgeCheckOutcome::Undelivered(_)
-                | JudgeCheckOutcome::Judged(Judgement::CannotJudge { .. })
-        )
+    pub fn undecided(&self) -> bool {
+        matches!(self.outcome, JudgeCheckOutcome::Undelivered(_))
+            || matches!(&self.outcome, JudgeCheckOutcome::Judged(j) if j.verdict() == "cannot-judge")
     }
 }
 

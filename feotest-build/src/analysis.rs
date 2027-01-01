@@ -71,8 +71,16 @@ pub fn check(
     let mut criteria = criteria::Criteria::bind(&declaration, bindings)?;
     criteria.resolve_judges(&definitions)?;
     let indexed = declaration.inputs.iter().any(|i| i.expected.is_some()) || criteria.bound();
-    let experiments = experiments::Plan::bind(&definitions, &declaration.service, bindings)?;
-    let service = resolve_service(definitions, &declaration.service, bindings)?;
+    let mut experiments = experiments::Plan::bind(&definitions, &declaration.service, bindings)?;
+    let mut service = resolve_service(definitions, &declaration.service, bindings)?;
+    if service.kind == "decision-model"
+        && declaration
+            .inputs
+            .iter()
+            .any(|i| i.value.get("response").is_some())
+    {
+        experiments.qualify(&mut service);
+    }
     let checks = assessment::checks(&declaration, &criteria);
     let inputs = inputs::Corpus::bind(
         declaration.inputs,

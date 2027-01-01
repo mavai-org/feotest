@@ -1,0 +1,93 @@
+[
+  {
+    "id": "429-recovers",
+    "prior": 0,
+    "attempts": 2,
+    "events": [
+      429,
+      200
+    ],
+    "expected": "pass",
+    "calls": 2
+  },
+  {
+    "id": "retries-exhausted",
+    "prior": 0,
+    "attempts": 2,
+    "events": [
+      "client-deadline",
+      "client-deadline"
+    ],
+    "expected": "undecided:client-deadline",
+    "calls": 2
+  },
+  {
+    "id": "late-400",
+    "prior": 1,
+    "attempts": 2,
+    "events": [
+      400
+    ],
+    "expected": "undecided:unusable-response",
+    "calls": 1
+  },
+  {
+    "id": "first-400",
+    "prior": 0,
+    "attempts": 2,
+    "events": [
+      400
+    ],
+    "expected": "stop:judge-defect",
+    "calls": 1
+  },
+  {
+    "id": "invalid-success",
+    "prior": 1,
+    "attempts": 2,
+    "events": [
+      "invalid",
+      200
+    ],
+    "expected": "undecided:unusable-response",
+    "calls": 1
+  },
+  {
+    "id": "subject-failure",
+    "prior": 0,
+    "attempts": 1,
+    "events": [],
+    "expected": "skipped",
+    "calls": 0
+  },
+  {
+    "id": "fatal-401",
+    "prior": 1,
+    "attempts": 2,
+    "events": [
+      401
+    ],
+    "expected": "stop:judge-defect",
+    "calls": 1
+  },
+  {
+    "id": "fatal-403",
+    "prior": 1,
+    "attempts": 2,
+    "events": [
+      403
+    ],
+    "expected": "stop:judge-defect",
+    "calls": 1
+  },
+  {
+    "id": "fatal-404",
+    "prior": 1,
+    "attempts": 2,
+    "events": [
+      404
+    ],
+    "expected": "stop:judge-defect",
+    "calls": 1
+  }
+]

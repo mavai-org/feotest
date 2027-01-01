@@ -20,6 +20,17 @@ static SERVICES: LazyLock<Validator> = LazyLock::new(|| {
     ))
 });
 
+pub fn decision_judge(service: &Value) -> Result<(), String> {
+    static PROFILE: LazyLock<Validator> = LazyLock::new(|| {
+        validator(include_str!(
+            "../oracle/schemas/mavai-decision-judge-profile-1.schema.json"
+        ))
+    });
+    PROFILE
+        .validate(service)
+        .map_err(|e| format!("decision-judge-profile: {e}"))
+}
+
 fn validator(schema: &str) -> Validator {
     let schema: Value = serde_json::from_str(schema).expect("embedded oracle schema is JSON");
     jsonschema::draft202012::new(&schema).expect("embedded oracle schema is valid")
@@ -170,11 +181,20 @@ mod tests {
                 symbols.register("wrong-namespace", name);
                 let path = root.join(&case.file);
                 let result = if case.format == "mavai-contract/1" {
-                    crate::semantics::contract(
-                        &crate::read(&path, Document::Contract).unwrap(),
-                        None,
-                        &symbols,
-                    )
+                    let paired = case
+                        .services
+                        .as_ref()
+                        .map(|file| crate::read(&root.join(file), Document::Services).unwrap());
+                    paired
+                        .as_ref()
+                        .map_or(Ok(()), |s| crate::semantics::services(s, &symbols))
+                        .and_then(|()| {
+                            crate::semantics::contract(
+                                &crate::read(&path, Document::Contract).unwrap(),
+                                paired.as_ref(),
+                                &symbols,
+                            )
+                        })
                 } else {
                     crate::semantics::services(
                         &crate::read(&path, Document::Services).unwrap(),

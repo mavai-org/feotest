@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Decision judge overlay on an admitted effective decision-model service",
+  "type": "object",
+  "required": [
+    "type",
+    "configuration"
+  ],
+  "properties": {
+    "type": {
+      "const": "decision-model"
+    },
+    "configuration": {
+      "type": "object",
+      "required": [
+        "questions"
+      ],
+      "properties": {
+        "questions": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "instructions",
+              "labels"
+            ],
+            "properties": {
+              "type": {
+                "const": "choice"
+              },
+              "instructions": {
+                "type": "string",
+                "minLength": 1
+              },
+              "labels": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "pass",
+                  "fail",
+                  "cannot-judge"
+                ],
+                "properties": {
+                  "pass": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "fail": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "cannot-judge": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

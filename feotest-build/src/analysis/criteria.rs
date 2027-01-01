@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub(super) struct Criteria {
+    pub choice_judged: bool,
     judges: Vec<(syn::Ident, syn::Expr)>,
     pub views: Vec<(syn::Ident, syn::Expr)>,
     pub rows: Vec<Row>,
@@ -359,6 +360,7 @@ impl Criteria {
         Ok(Self {
             views,
             rows,
+            choice_judged: false,
             judges: Vec::new(),
         })
     }
@@ -491,6 +493,7 @@ impl Criteria {
                         .services
                         .get(name)
                         .ok_or_else(|| Diagnostic::MissingService(name.clone()))?;
+                    self.choice_judged |= definition.kind == "decision-model";
                     let builder = super::judge::builder(name, definition)?;
                     let id = quote::format_ident!("judge_{}", self.judges.len());
                     self.judges.push((id.clone(), builder));

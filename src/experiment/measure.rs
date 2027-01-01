@@ -138,6 +138,7 @@ where
     ///   with the feasible minimum stated — is what distinguishes a run
     ///   that could not answer the question from one that answered it
     ///   unfavourably (`normative judgement failed`).
+    /// - If undecided observations could change a normative judgement.
     /// - If any normative judgement failed — the run's evidence did not
     ///   clear a stipulated threshold.
     /// - In every case in which [`run`](Self::run) panics (a defect aborts
@@ -155,6 +156,16 @@ where
             unsupportable.is_empty(),
             "\n\nunsupportable judgement at this sample size:\n{}\n",
             render_judgement_lines(&unsupportable)
+        );
+        let inconclusive: Vec<_> = result
+            .judgements()
+            .iter()
+            .filter(|j| j.state() == JudgementState::Inconclusive)
+            .collect();
+        assert!(
+            inconclusive.is_empty(),
+            "inconclusive normative judgement:\n{}",
+            render_judgement_lines(&inconclusive)
         );
         let failed: Vec<&NormativeJudgement> = result
             .judgements()
@@ -280,18 +291,7 @@ where
         service_contract
             .service_name()
             .clone_into(&mut spec.service_name);
-        spec.evidence = result
-            .criteria_counts()
-            .per_criterion()
-            .iter()
-            .map(|c| (c.criterion().to_owned(), c.evidence.fields()))
-            .collect();
-        spec.observational = criteria
-            .targets()
-            .into_iter()
-            .filter(|(_, target)| matches!(target, CriterionTarget::ZeroFailures))
-            .map(|(name, _)| name.to_owned())
-            .collect();
+        add_criterion_evidence(&mut spec, &service_contract, &judges, &criteria, &result);
         spec.provenance.extend(service_contract.baseline_factors());
         spec.provenance.extend(judges.provenance().iter().cloned());
         let (keys, profile) = measurement_profile(
@@ -326,6 +326,45 @@ where
             judgements,
         }
     }
+}
+
+fn add_criterion_evidence<T: ServiceContract>(
+    spec: &mut BaselineSpec,
+    service_contract: &T,
+    judges: &JudgeIdentity,
+    criteria: &crate::criteria::Criteria<T::Output>,
+    result: &ContractExecutionResult,
+) where
+    T::Output: 'static,
+{
+    spec.decision_judge_identity.clone_from(&judges.bindings);
+    if let Some((name, binding)) = service_contract.subject_decision_binding() {
+        spec.decision_judge_identity.insert(name, binding);
+    }
+    spec.evidence = result
+        .criteria_counts()
+        .per_criterion()
+        .iter()
+        .map(|c| {
+            let mut fields = c.evidence.fields();
+            if let Some(evidence) = c.choice_evidence() {
+                fields.insert("judgeEvidence".into(), evidence);
+            }
+            (c.criterion().to_owned(), fields)
+        })
+        .collect();
+    spec.compliance = criteria
+        .targets()
+        .into_iter()
+        .filter(|(_, t)| matches!(t, CriterionTarget::NormativeRate(_)))
+        .map(|(name, _)| name.to_owned())
+        .collect();
+    spec.observational = criteria
+        .targets()
+        .into_iter()
+        .filter(|(_, target)| matches!(target, CriterionTarget::ZeroFailures))
+        .map(|(name, _)| name.to_owned())
+        .collect();
 }
 
 fn require_normative_criterion<O: 'static>(criteria: &crate::criteria::Criteria<O>) {
@@ -398,7 +437,7 @@ fn render_output(
         let (pass, total) = result
             .criteria_counts()
             .get(judgement.criterion())
-            .map_or((0, 0), |tally| (tally.pass(), tally.total()));
+            .map_or((0, 0), |tally| (tally.pass(), tally.trials()));
         match judgement.observed_rate() {
             Some(rate) => println!(
                 "  criterion \"{}\": observed {rate:.4} ({pass}/{total})",
@@ -513,7 +552,7 @@ fn build_per_criterion(
                 normative_judgement: judgements
                     .iter()
                     .find(|j| j.criterion() == counts.criterion())
-                    .map(NormativeJudgement::to_spec_block),
+                    .and_then(NormativeJudgement::to_spec_block),
             };
             (counts.criterion().to_string(), stats)
         })

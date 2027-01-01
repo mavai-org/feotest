@@ -365,6 +365,7 @@ pub(super) fn timestamped_yaml(
     generated_at: &str,
 ) -> Result<String, serde_yaml::Error> {
     let yaml = serde_yaml::to_string(document)?;
+    let yaml = crate::criteria::choice_evidence::emit_exact_decimals(yaml)?;
     // YAML 1.1 consumers otherwise decode ISO dates as native timestamps.
     let timestamp = format!("generatedAt: {generated_at}");
     Ok(yaml.replacen(

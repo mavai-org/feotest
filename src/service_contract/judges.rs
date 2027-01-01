@@ -19,6 +19,7 @@ use super::{CovariateCategory, CovariateContext, CovariateDeclaration};
 pub struct JudgeIdentity {
     /// `judge:<name>` → fingerprint, in order of first naming.
     covariates: Vec<(String, String)>,
+    pub(crate) bindings: std::collections::BTreeMap<String, serde_json::Value>,
     /// `judge:<name>:<key>` → value: each judge's full configuration.
     provenance: Vec<(String, String)>,
 }
@@ -31,6 +32,9 @@ impl JudgeIdentity {
             let key = judge_covariate(judge.name());
             if identity.covariates.iter().any(|(known, _)| *known == key) {
                 continue;
+            }
+            if let Some(binding) = judge.decision_binding() {
+                identity.bindings.insert(judge.name().to_owned(), binding);
             }
             identity.provenance.extend(
                 judge

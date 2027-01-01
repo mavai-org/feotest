@@ -36,6 +36,8 @@ pub struct BaselineSpec {
     pub inputs: Vec<super::common::InputExcerpt>,
     /// Per-criterion check standings, first failure attribution and undecided cause counts.
     pub(crate) evidence: BTreeMap<String, BTreeMap<String, serde_yaml::Value>>,
+    /// Criteria measured against a normative threshold, including split judgements.
+    pub compliance: std::collections::BTreeSet<String>,
     /// Criteria whose target is observational.
     pub observational: std::collections::BTreeSet<String>,
 
@@ -55,6 +57,9 @@ pub struct BaselineSpec {
     /// Keys in declaration order, values as canonical strings.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub covariates: BTreeMap<String, String>,
+
+    /// Model deployment and revision evidence captured before judge dispatch.
+    pub decision_judge_identity: BTreeMap<String, serde_json::Value>,
 
     /// Execution details.
     pub execution: ExecutionBlock,
@@ -402,6 +407,18 @@ impl std::error::Error for SpecLoadError {
 }
 
 impl BaselineSpec {
+    pub(crate) fn matches_decision_bindings(
+        &self,
+        current: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> bool {
+        self.decision_judge_identity == *current
+            && current.values().all(|v| {
+                v["state"] == "verified"
+                    && v["deployment"].as_str().is_some_and(|s| !s.is_empty())
+                    && v["revision"].as_str().is_some_and(|s| !s.is_empty())
+            })
+    }
+
     /// The schema version for the current format.
     pub const SCHEMA_VERSION: &'static str = "mavai-baseline-1";
 
@@ -420,6 +437,7 @@ impl BaselineSpec {
             service_name: service_contract_id.clone(),
             inputs_identity: String::new(),
             inputs: vec![],
+            compliance: std::collections::BTreeSet::new(),
             observational: std::collections::BTreeSet::new(),
             evidence: BTreeMap::new(),
             schema_version: Self::SCHEMA_VERSION.to_string(),
@@ -428,6 +446,7 @@ impl BaselineSpec {
             experiment_id: None,
             footprint: None,
             covariates: BTreeMap::new(),
+            decision_judge_identity: BTreeMap::new(),
             execution,
             requirements,
             statistics,
